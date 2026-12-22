@@ -9,7 +9,7 @@ import os
 import threading
 import traceback
 from datetime import datetime, timedelta
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
@@ -34,7 +34,10 @@ def handler(kind: str):
 
 # Kinds whose result only depends on the library state: a second request while one is still
 # queued is the same work, so it is coalesced instead of running the whole thing twice.
-COALESCE = ("rebuild", "nightly", "enrich", "agent_review", "organise_tree", "make_cards")
+COALESCE = ("rebuild", "nightly", "enrich", "agent_review", "organise_tree", "make_cards", "download_model")
+# Kinds that mostly wait for the network, for minutes: the worker runs them beside the queue, so
+# imports go on meanwhile.
+ASIDE = ("download_model",)
 
 # The id of the job the current thread is running (handlers that report progress read it).
 CURRENT_JOB: contextvars.ContextVar[int | None] = contextvars.ContextVar("rhizome_current_job", default=None)
@@ -97,10 +100,11 @@ def _finish(job_id: int, **values: Any) -> None:
 
 
 def run_next(only_id: int | None = None) -> Job | None:
-    """Claim and run one queued job (the oldest, or ``only_id``) in its own transaction."""
+    """Claim and run one queued job (``only_id``, or the oldest that is not run ASIDE) in its own
+    transaction."""
     with session_scope() as s:
         q = select(Job).where(Job.status == "queued")
-        q = q.where(Job.id == only_id) if only_id is not None else q.order_by(Job.id).limit(1)
+        q = q.where(Job.id == only_id) if only_id is not None else q.where(Job.kind.notin_(ASIDE)).order_by(Job.id).limit(1)
         j = s.execute(q).scalar_one_or_none()
         if j is None:
             return None
@@ -186,6 +190,7 @@ class Worker(threading.Thread):
         self.interval = interval
         self._halt = threading.Event()  # not `_stop`: threading.Thread._stop() is a method
         self._last_check = 0.0
+        self._aside: threading.Thread | None = None
 
     def stop(self) -> None:
         self._halt.set()
@@ -229,7 +234,18 @@ class Worker(threading.Thread):
                 maybe_check_updates()
             except Exception:  # noqa: BLE001 - never more than a log line
                 log.exception("update check failed")
+        self._start_aside()
         return run_next() is not None
+
+    def _start_aside(self) -> None:
+        if self._aside is not None and self._aside.is_alive():
+            return
+        with session_scope() as s:
+            job_id = s.execute(select(Job.id).where(Job.status == "queued", Job.kind.in_(ASIDE))
+                               .order_by(Job.id).limit(1)).scalar_one_or_none()
+        if job_id is not None:
+            self._aside = threading.Thread(target=run_job, args=(job_id,), daemon=True, name="rhizome-download")
+            self._aside.start()
 
     def run(self) -> None:  # pragma: no cover - the loop glue; step() is what the tests run
         self.startup()
@@ -248,7 +264,80 @@ class Worker(threading.Thread):
 def _rebuild(s: Session, p: dict[str, Any]) -> dict[str, Any]:
     from .pipeline.rebuild import rebuild
 
-    return rebuild(s, backup=p.get("backup", True), force=p.get("force", False))
+    job_id = CURRENT_JOB.get()
+    return rebuild(s, backup=p.get("backup", True), force=p.get("force", False),
+                   progress=lambda step, done, total: set_progress(job_id, {"step": step, "done": done, "total": total}))
+
+
+WANTED_MODELS = "wanted_models"  # KV: {kind: model} chosen in the settings, waiting for its files
+
+
+def needs_download(kind: str, model: str | None) -> bool:
+    from .ml.hf import MODELS, is_downloaded
+
+    return model in MODELS and MODELS[model].kind == kind and not is_downloaded(model, get_settings().models_dir)
+
+
+def want_models(s: Session, fetch: dict[str, str], settled: Iterable[str] = ()) -> Job | None:
+    """Models chosen in the settings whose files are not here yet: queue their download. The library
+    keeps working with the old model until then. A newer choice of the same kind (``settled``: one
+    already in force) cancels a download still under way."""
+    row = s.get(KV, WANTED_MODELS)
+    before = dict(row.v or {}) if row else {}
+    wanted = {**{k: v for k, v in before.items() if k not in settled}, **fetch}
+    if wanted != before:
+        _kv_set(s, WANTED_MODELS, wanted)
+    return enqueue(s, "download_model", {"models": fetch}) if fetch else None
+
+
+class DownloadCancelled(RuntimeError):
+    pass
+
+
+@handler("download_model")
+def _download_model(s: Session, p: dict[str, Any]) -> dict[str, Any]:
+    """Fetch the chosen models, then switch to them and rebuild with their scores."""
+    import time
+
+    from .config import update_settings
+    from .ml import reset_models
+    from .ml.hf import download
+
+    job_id = CURRENT_JOB.get()
+    last = 0.0
+
+    def still_wanted(kind: str, model: str) -> bool:
+        with session_scope() as own:
+            row = own.get(KV, WANTED_MODELS)
+            return bool(row and (row.v or {}).get(kind) == model)
+
+    ready: dict[str, str] = {}
+    for kind, model in p["models"].items():
+        def progress(done: int, total: int, kind: str = kind, model: str = model) -> None:
+            nonlocal last
+            if time.monotonic() - last < 1.0 and done < total:
+                return
+            last = time.monotonic()
+            if not still_wanted(kind, model):
+                raise DownloadCancelled(model)
+            set_progress(job_id, {"step": "download", "model": model, "done": done, "total": total})
+
+        if not still_wanted(kind, model):
+            continue
+        try:
+            download(model, get_settings().models_dir, progress)
+        except DownloadCancelled:
+            continue
+        if still_wanted(kind, model):
+            ready[kind] = model
+    if not ready:
+        return {"applied": {}, "rebuild_job": None}
+    row = s.get(KV, WANTED_MODELS)
+    _kv_set(s, WANTED_MODELS, {k: v for k, v in ((row.v or {}) if row else {}).items() if k not in ready})
+    changed = any(getattr(get_settings(), kind) != model for kind, model in ready.items())
+    update_settings(ready)
+    reset_models()
+    return {"applied": ready, "rebuild_job": enqueue(s, "rebuild", {}).id if changed else None}
 
 
 @handler("retro_tag")
@@ -343,7 +432,7 @@ def _read_paper(s: Session, p: dict[str, Any]) -> dict[str, Any]:
 
 
 def maybe_agent_review(s: Session) -> Job | None:
-    """With the Anthropic backend selected, unjudged topic questions get a run of the topic agent."""
+    """With the Anthropic backend selected, unjudged topic and claim questions get a run of the agent."""
     if get_settings().inference_backend != "anthropic":
         return None
     from .inference.agent import pending_unjudged

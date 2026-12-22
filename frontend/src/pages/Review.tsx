@@ -1,13 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { api, ApiError, type AgentVerdict, type ReviewItem } from "../api";
+import { api, ApiError, type AgentVerdict, type ClaimStatement, type ReviewItem } from "../api";
 import { EmptyState, Loading, TypeBadge } from "../components/common";
 import { CheckIcon } from "../components/icons";
 import { useJob, useKeys, useLoad, useBusy, useRefreshOnFocus } from "../hooks";
 import { href, go } from "../router";
 
 const KINDS = ["", "merge", "topic_relation", "contradiction", "retro_tag", "synthesis", "suggestion"];
+
+/** What one paper behind a claim says: two claims are the same, or opposed, only in their scope. */
+function Statement({ x }: { x: ClaimStatement }) {
+  const { t } = useTranslation();
+  return (
+    <div className="statement small">
+      <div>{x.year ? <strong>{x.year} </strong> : null}<a href={href(`entity/${x.work_id}`)}>{x.paper}</a></div>
+      <div className="tags">
+        {x.stance === "contradicts" && <span className="pill warn">{t("edge.contradicts")}</span>}
+        {x.evidence && <span className="evidence">{x.evidence}</span>}
+        {x.evidence_type && <span className="pill">{t(`evidence.${x.evidence_type}`)}{x.strength ? ` · ${t(`strength.${x.strength}`)}` : ""}</span>}
+        {x.inferred && <span className="muted">{t("review.inferred")}</span>}
+      </div>
+      {x.boundary && <div><span className="muted">{t("review.limits")}:</span> {x.boundary}</div>}
+    </div>
+  );
+}
 
 function Side({ label, side }: { label: string; side?: ReviewItem["context"][string] }) {
   const { t } = useTranslation();
@@ -17,8 +34,9 @@ function Side({ label, side }: { label: string; side?: ReviewItem["context"][str
       <div className="lbl">{label}</div>
       <div className="name"><TypeBadge type={side.type} /> <a href={href(`${side.type === "topic" ? "topic" : "entity"}/${side.id}`)}>{side.name}</a></div>
       {side.definition && <p className="small muted">{side.definition}</p>}
+      {side.statements?.map((x) => <Statement key={`${x.work_id}-${x.stance}`} x={x} />)}
       {side.aliases.length > 1 && <div className="small muted">{t("asset.aliases")}: {side.aliases.join(" · ")}</div>}
-      {side.connections.length > 0 && (
+      {!side.statements && side.connections.length > 0 && (
         <ul>{side.connections.map((c, i) => (
           <li key={i}>{c.direction === "out" ? "→" : "←"} <span className="muted">{t(`edge.${c.type}`)}</span> {c.name}</li>))}</ul>
       )}
@@ -168,12 +186,12 @@ export default function ReviewPage({ query }: { query?: URLSearchParams }) {
               <span className="eyebrow">{t(`review.kind.${item.kind}`)}</span>
               <div className="question">{item.kind === "suggestion"
                 ? String(t(`review.suggestion.${item.payload.what}`, { ...item.payload }))
-                : String(t(`review.question.${item.kind}`, { ...item.payload }))}</div>
+                : String(t(`review.question.${item.kind === "merge" && item.payload.type === "claim" ? "same_claim" : item.kind}`, { ...item.payload }))}</div>
               <div className="sides">
-                <Side label={t("review.side_a")} side={item.context.a ?? item.context.key ?? item.context.new_claim} />
-                <Side label={t("review.side_b")} side={item.context.b ?? item.context.claim ?? item.context.topic} />
+                <Side label={t(item.kind === "contradiction" ? "review.new_claim" : "review.side_a")} side={item.context.a ?? item.context.key ?? item.context.new_claim} />
+                <Side label={t(item.kind === "contradiction" ? "review.known_claim" : "review.side_b")} side={item.context.b ?? item.context.claim ?? item.context.topic} />
               </div>
-              {item.kind === "contradiction" && (
+              {item.kind === "contradiction" && !item.context.new_claim && (
                 <p className="small"><span className="muted">{t("review.new_claim")}:</span> {item.payload.new_text}
                   {item.payload.evidence ? <> · <span className="evidence">{item.payload.evidence}</span></> : null}</p>
               )}

@@ -398,8 +398,8 @@ RXF 里的 user\_insights，也就是你在讨论中说出的判断和联想，�
 | 后端 | FastAPI + Pydantic | 用 Pydantic 定义 RXF 和抽取 schema，同时导出 JSON Schema |
 | 任务队列 | 数据库内的任务表 + 后台 worker | 不额外引入 Redis；两种存储后端都适用 |
 | LLM | 内核默认不调用任何 LLM API；需要推理的工作通过 RXF 和 MCP 交给聊天里的 Claude / ChatGPT | 没有 API key，也没有运行成本；可选的 Anthropic API 后端只回答三类窄判定，默认关闭，密钥存在系统凭据存储 |
-| Embedding | bge-m3（1024 维） | 中英混合；同时提供稠密和稀疏向量；本机 CPU 就能跑 |
-| 本地判定模型 | bge-reranker-v2-m3（规范化、检索重排）；mDeBERTa-v3-base-xnli（论断关系） | 在 CPU 上用 PyTorch 运行（固定到某个模型版本，向量索引按版本命名）；比生成式 LLM 更小、更快、输出更稳定 |
+| Embedding（可选下载） | multilingual-e5-small（384 维，135 MB）；bge-m3（1024 维，2.3 GB） | 中英混合；本机 CPU 就能跑；小模型已有大部分提升 |
+| 本地判定模型 | bge-reranker-v2-m3（规范化、检索重排）；mDeBERTa-v3-base-xnli（论断关系） | 在 CPU 上用 ONNX Runtime 运行（固定到某个模型版本，向量索引按版本命名）；比生成式 LLM 更小、更快、输出更稳定 |
 | 本地小 LLM（可选） | Qwen3.5-2B，Q4\_K\_M 量化的 GGUF，约 1.3 GB | 用 llama.cpp 运行，开启 JSON schema 约束解码；只负责上下位判定、about / applicable\_to 分类和补题 |
 | 图算法 | graspologic（Leiden 算法） | 社区划分，在夜间批任务里运行；MIT 许可。不用 igraph 和 leidenalg，因为它们是 GPL 许可 |
 | 外部数据源 | OpenAlex、Unpaywall、Europe PMC、NCBI E-utilities、GitHub API | 元数据、引用、开放获取全文、accession 校验 |
@@ -443,14 +443,14 @@ Rhizome 按通用软件来开发：单用户，Windows 优先，macOS 和 Linux 
 **打包与分发**
 
 - 后端用 PyInstaller 打成单个可执行文件，作为 Tauri 桌面外壳的 sidecar；Windows 安装包为 NSIS（exe）。
-- 所有模型（bge-m3、reranker、NLI、Qwen3.5-2B）都不打进安装包，用到对应功能时才下载，每个都可以单独关闭，以控制安装包体积。
+- 所有模型（e5-small、bge-m3、reranker、NLI、Qwen3.5-2B）都不打进安装包（只带 ONNX 运行库），在设置里选中时才下载，每个都可以单独关闭，以控制安装包体积。
 - 更新：后台每天查一次 GitHub Release，有新版时界面顶部提示并链接到安装包；安装前自动备份数据目录。
 
 **开源准备（开发测试阶段闭源）**
 
 - 开发和测试阶段使用私有仓库，正式发布时再公开。
 - 许可证定为 Apache-2.0，所有依赖都必须和它兼容。仓库根目录放 LICENSE 和 NOTICE 文件，每个源文件加上 SPDX 头（SPDX-License-Identifier: Apache-2.0）。CI 加入依赖许可证检查（Python 用 pip-licenses，前端用 license-checker），一旦出现 GPL / AGPL 依赖，构建直接失败。
-- 模型的许可证已经核实过，都是宽松许可：bge-m3（MIT）、bge-reranker-v2-m3（Apache-2.0）、mDeBERTa-v3-base-xnli（MIT）、Qwen3.5-2B（Apache-2.0）。模型在运行时下载，不随安装包分发。
+- 模型的许可证已经核实过，都是宽松许可：multilingual-e5-small（MIT）、bge-m3（MIT）、bge-reranker-v2-m3（Apache-2.0）、mDeBERTa-v3-base-xnli（MIT）、Qwen3.5-2B（Apache-2.0）。模型在运行时下载，不随安装包分发。
 - 仓库从第一天起不放任何个人数据：测试夹具只用合成数据或开放获取论文，你自己的 RXF 和数据库都放在仓库之外。pre-commit 加入密钥扫描（gitleaks），防止 API key 进入提交历史。
 - 发布时，如果历史提交里有不适合公开的内容，就用压缩后的历史新建一个公开仓库，而不是把私有仓库直接转为公开。
 - 闭源阶段如果要把测试版发给别人，安装包就附上最终要用的那份开源许可证，避免出现两套许可条款。

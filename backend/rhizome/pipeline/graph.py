@@ -7,7 +7,7 @@ import logging
 from collections import OrderedDict
 import threading
 from datetime import datetime
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 import numpy as np
 from sqlalchemy import delete, func, select, text, update
@@ -30,7 +30,10 @@ from ..db.models import (
     utcnow,
 )
 from ..db.session import has_fts
-from ..ml import get_embedder
+from ..config import get_settings
+from ..ml import get_embedder, get_reranker
+from ..ml.base import Nli
+from ..ml.registry import BUILTIN, pair_model_names
 from ..text import lang_of, norm, sha256
 
 log = logging.getLogger(__name__)
@@ -321,12 +324,17 @@ _QUERY_LRU: "OrderedDict[tuple[str, str], np.ndarray]" = OrderedDict()
 _QUERY_LRU_MAX = 1024
 
 
+CACHE_USED = "cache_used"  # session.info: the vector_cache keys a rebuild has read or written
+
+
 def embed_texts(s: Session, texts: list[str], persist: bool = True) -> np.ndarray:
     """Embed with the configured model, using the text-hash cache. ``persist=False`` (search and
     recall queries) keeps new vectors in an in-process LRU instead of writing them, so a read
     request never needs the database write lock (which a long rebuild may hold)."""
     emb = get_embedder()
     shas = [sha256(t) for t in texts]
+    if s.info.get(CACHE_USED) is not None:
+        s.info[CACHE_USED].update(shas)
     if not persist:
         hit = [_QUERY_LRU.get((emb.name, h)) for h in shas]
         if all(v is not None for v in hit):
@@ -355,19 +363,68 @@ def embed_texts(s: Session, texts: list[str], persist: bool = True) -> np.ndarra
     return np.stack([cached[h] for h in shas]) if shas else np.zeros((0, emb.dim), dtype=np.float32)
 
 
+def pair_outputs(s: Session, model: str, pairs: list[tuple[str, str]],
+                 compute: Callable[[list[tuple[str, str]]], np.ndarray]) -> np.ndarray:
+    """Model outputs (n, d) for text pairs, answered from the library where the same model saw the
+    same pair before: a rebuild asks for every pair again, at tens of milliseconds each. They share
+    vector_cache with the embeddings, under the hash of both texts and the model's name."""
+    if not pairs:
+        return np.zeros((0, 1), dtype=np.float32)
+    keys = [sha256(f"{sha256(a)}\n{sha256(b)}") for a, b in pairs]
+    used = s.info.get(CACHE_USED)
+    if used is not None:
+        used.update(keys)
+    got: dict[str, np.ndarray] = {}
+    uniq = list(dict.fromkeys(keys))
+    for i in range(0, len(uniq), 500):
+        for r in s.execute(select(VectorCache).where(VectorCache.model == model,
+                                                     VectorCache.text_sha.in_(uniq[i:i + 500]))).scalars():
+            got[r.text_sha] = np.frombuffer(r.vec, dtype=np.float32)
+    todo = {k: p for k, p in zip(keys, pairs) if k not in got}
+    if todo:
+        for k, row in zip(todo, np.asarray(compute(list(todo.values())), dtype=np.float32)):
+            got[k] = row
+            if not s.info.get("read_only"):
+                s.merge(VectorCache(text_sha=k, model=model, vec=row.tobytes()))
+    return np.stack([got[k] for k in keys])
+
+
+def rerank(s: Session, query: str, docs: list[str]) -> list[float]:
+    """The configured reranker, remembered in the library (materialisation and rebuilds; search
+    keeps its scores in the process instead, see ml.hf.OnnxReranker)."""
+    rr = get_reranker()
+    if get_settings().reranker == BUILTIN["reranker"]:
+        return rr.score(query, docs)  # cheaper than looking it up
+    out = pair_outputs(s, rr.name, [(query, d) for d in docs],
+                       lambda todo: np.array(rr.score(query, [d for _, d in todo]))[:, None])
+    return [float(x) for x in out[:, 0]]
+
+
+def nli_both_ways(s: Session, nli: Nli, text: str, others: list[str]) -> tuple[np.ndarray, np.ndarray]:
+    """(text -> other, other -> text) probabilities, each (n, 3): entails, neutral, contradicts."""
+    if not others:
+        return np.zeros((0, 3), dtype=np.float32), np.zeros((0, 3), dtype=np.float32)
+    out = pair_outputs(s, nli.name, [(text, o) for o in others] + [(o, text) for o in others], nli.probs)
+    return out[:len(others)], out[len(others):]
+
+
 def prune_vector_cache(s: Session, keep_texts: Iterable[str] | None = None) -> int:
     """Drop cached vectors of other models and of texts no current entity has (every query used to
-    be cached; old models stay after a switch). Called by rebuild and `rhz gc`. Returns rows deleted."""
+    be cached; old models stay after a switch), and after a rebuild also the pair judgements it did
+    not need (what it did need stays: the next one will ask again). Called by rebuild and `rhz gc`. Returns rows deleted."""
     model = get_embedder().name
-    n = s.execute(delete(VectorCache).where(VectorCache.model != model)).rowcount or 0
+    pair_models = pair_model_names()
+    n = s.execute(delete(VectorCache).where(VectorCache.model.notin_([model, *pair_models]))).rowcount or 0
     if keep_texts is None:
         keep_texts = (entity_text(e) for e in s.execute(select(Entity)).scalars())
-    keep = {sha256(t) for t in keep_texts}
-    stale = [h for h in s.execute(select(VectorCache.text_sha).where(VectorCache.model == model)).scalars()
-             if h not in keep]
-    for i in range(0, len(stale), 500):
-        n += s.execute(delete(VectorCache).where(VectorCache.model == model,
-                                                 VectorCache.text_sha.in_(stale[i:i + 500]))).rowcount or 0
+    used = s.info.get(CACHE_USED)
+    keep = {sha256(t) for t in keep_texts} | (used or set())
+    for m, wanted in [(model, keep), *((p, used) for p in pair_models if used is not None)]:
+        stale = [h for h in s.execute(select(VectorCache.text_sha).where(VectorCache.model == m)).scalars()
+                 if h not in wanted]
+        for i in range(0, len(stale), 500):
+            n += s.execute(delete(VectorCache).where(VectorCache.model == m,
+                                                     VectorCache.text_sha.in_(stale[i:i + 500]))).rowcount or 0
     return n
 
 
@@ -756,7 +813,7 @@ class Graph:
         existing = self.s.execute(select(ReviewItem).where(ReviewItem.dedupe_key == dedupe)).scalar_one_or_none()
         if existing is not None:
             return None
-        if kind in ("topic_relation", "merge"):  # a rebuild regenerates items: the verdict was paid for
+        if kind in ("topic_relation", "merge", "contradiction"):  # a rebuild regenerates items: the verdict was paid for
             from ..inference.agent import cached_verdict
 
             verdict = cached_verdict(self.s, dedupe)
@@ -769,11 +826,19 @@ class Graph:
         return item
 
     def distinct_pairs(self) -> set[frozenset[str]]:
-        """Pairs a human said are two things: explicit `distinct` decisions and every `split`."""
+        """Pairs a human said are two things: explicit `distinct` and `contradict` decisions and
+        every `split`."""
+        return self._decided_pairs("distinct", "contradict", "split")
+
+    def contradict_pairs(self) -> set[frozenset[str]]:
+        """Pairs of claims a human said contradict each other."""
+        return self._decided_pairs("contradict")
+
+    def _decided_pairs(self, *ops: str) -> set[frozenset[str]]:
         out: set[frozenset[str]] = set()
-        for d in self.s.execute(select(HumanDecision).where(HumanDecision.op.in_(("distinct", "split")),
+        for d in self.s.execute(select(HumanDecision).where(HumanDecision.op.in_(ops),
                                                             HumanDecision.revoked_at.is_(None))).scalars():
-            if d.op == "distinct":
+            if d.op != "split":
                 out.add(frozenset((d.payload["a"], d.payload["b"])))
             elif d.payload.get("new_key"):
                 out.add(frozenset((d.payload["key"], d.payload["new_key"])))

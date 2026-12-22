@@ -6,6 +6,8 @@ Payloads reference durable entity keys, never row ids. Every op is idempotent.
 ops:
   merge          {from, into}
   distinct       {a, b}                       never propose merging these again
+  contradict     {a, b}                       two claims that contradict each other: the papers that
+                                              state one speak against the other, later papers too
   split          {key, new_name, edges: [{src, dst, type}]}
   edge_status    {src, dst, type, status}     status: confirmed | rejected
   add_edge       {src, dst, type, attrs?, evidence?, extraction_id?, confidence?}
@@ -30,12 +32,12 @@ from sqlalchemy import delete, select, update
 
 from ..db.models import EDGE_TYPES, Edge, Entity, Extraction, HumanDecision, ReviewCard, ReviewItem, utcnow
 from ..text import norm
-from .canonicalize import free_key, resolve_free
+from .canonicalize import free_key, link_contradiction, resolve_free
 from .graph import Graph
 
 log = logging.getLogger(__name__)
 
-OPS = ("merge", "distinct", "split", "edge_status", "add_edge", "create_topic", "confirm_topic",
+OPS = ("merge", "distinct", "contradict", "split", "edge_status", "add_edge", "create_topic", "confirm_topic",
        "rename", "add_alias", "edit_text", "create_idea", "retract", "reject_entity")
 NEEDS_REBUILD = ("retract",)  # ops whose effect on the graph only appears after a rebuild
 
@@ -83,17 +85,21 @@ def revoke(g: Graph, decision_id: int) -> bool:
     if d.op == "reject_entity":
         key = g.resolve_key(d.payload["key"])
         g.s.execute(update(ReviewCard).where(ReviewCard.entity_key == key).values(suspended=False))
-    if d.op in ("merge", "distinct"):
+    if d.op in ("merge", "distinct", "contradict"):
         # the resolved queue item for this pair would block it from ever being suggested again
         a, b = sorted([d.payload.get("from") or d.payload.get("a"), d.payload.get("into") or d.payload.get("b")])
         g.s.execute(delete(ReviewItem).where(ReviewItem.dedupe_key.in_([f"merge:{a}|{b}", f"topic_relation:{a}|{b}"]),
                                              ReviewItem.status != "pending"))
+    if d.op == "contradict":
+        one, other = ReviewItem.payload["claim"].as_string(), ReviewItem.payload["new_claim"].as_string()
+        g.s.execute(delete(ReviewItem).where(ReviewItem.kind == "contradiction", ReviewItem.status != "pending",
+                                             ((one == a) & (other == b)) | ((one == b) & (other == a))))
     return True
 
 
 def _validate(op: str, p: dict[str, Any]) -> None:
     required = {
-        "merge": ("from", "into"), "distinct": ("a", "b"), "split": ("key", "new_name", "edges"),
+        "merge": ("from", "into"), "distinct": ("a", "b"), "contradict": ("a", "b"), "split": ("key", "new_name", "edges"),
         "edge_status": ("src", "dst", "type", "status"), "add_edge": ("src", "dst", "type"),
         "create_topic": ("name",), "confirm_topic": ("key",), "rename": ("key", "name"),
         "add_alias": ("key", "alias"), "edit_text": ("key", "text"), "create_idea": ("text",),
@@ -213,6 +219,18 @@ def _op_merge(g: Graph, p):
 def _op_distinct(g: Graph, p):
     _need(g, p["a"]), _need(g, p["b"])
     return True  # consulted by canonicalisation via Graph.distinct_pairs()
+
+
+def _op_contradict(g: Graph, p):
+    """Replayed last on a rebuild, when every paper's links exist; between rebuilds a new paper's
+    claims are linked as it is materialised (Graph.contradict_pairs)."""
+    a, b = _need(g, p["a"]), _need(g, p["b"])
+    if a.type != "claim" or b.type != "claim":
+        raise DecisionError("contradict needs two claims")
+    if a.id == b.id:
+        raise DecisionError("a claim cannot contradict itself")
+    link_contradiction(g, a, b)
+    return True
 
 
 def _op_split(g: Graph, p):

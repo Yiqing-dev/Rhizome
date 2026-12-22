@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # PyInstaller spec for the backend bundled into the desktop app (one-folder build).
-#   pip install ./backend pyinstaller
+#   pip install ./backend[api,models] pyinstaller
 #   cd desktop && pyinstaller rhz.spec --noconfirm --distpath build --workpath build/pyi
 # Output: build/server/rhz(.exe) + build/server/_internal/  -> installed as <app>\server\
 import sys
@@ -31,8 +31,10 @@ for pkg in ("anthropic", "keyring"):
     if find_spec(pkg) is not None:
         hidden += collect_submodules(pkg)
 
-# heavy optional extras are never bundled (models download at runtime only when installed separately)
-excludes = ["torch", "transformers", "sentence_transformers", "onnxruntime", "llama_cpp", "graspologic",
+# heavy optional extras are never bundled (model files are downloaded on demand)
+# (onnxruntime and tokenizers, which run the optional models, are bundled; tokenizers' own download
+# helper is not used)
+excludes = ["torch", "transformers", "sentence_transformers", "llama_cpp", "graspologic", "huggingface_hub", "hf_xet",
             "tkinter", "matplotlib", "IPython", "pytest", "playwright"]
 
 icon = str(ROOT / "desktop" / "src-tauri" / "icons" / "icon.ico")

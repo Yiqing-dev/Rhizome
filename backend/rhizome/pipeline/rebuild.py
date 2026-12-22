@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import logging
 import time
+from typing import Callable
 
+import numpy as np
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.orm import Session
 
@@ -17,10 +19,22 @@ from ..db.models import KV, Edge, Embedding, Entity, EntityAlias, Extraction, Ra
 from ..db.session import backup_database, has_fts, recent_backup
 from ..config import get_settings
 from .decisions import apply_all
-from .graph import VECTORS, Graph, set_index_model
+from .graph import (
+    CACHE_USED,
+    VECTORS,
+    Graph,
+    embed_texts,
+    entity_text,
+    nli_both_ways,
+    prune_vector_cache,
+    rerank,
+    set_index_model,
+)
 from .materialize import link_citations, materialize, promote_topics
 
 log = logging.getLogger(__name__)
+
+Progress = Callable[[str, int, int], None]
 
 REGENERATED_REVIEW_KINDS = ("merge", "topic_relation", "contradiction")
 
@@ -52,20 +66,53 @@ def _restamp(s: Session, ex: Extraction, work: Entity) -> None:
             obj.work_key = work.key
 
 
-def _prewarm_embeddings(s: Session) -> int:
+def _prewarm_embeddings(s: Session, progress: Progress | None = None) -> int:
     """Embed the current entities' texts in committed batches *before* the destructive part.
     After a model switch this is the slow step (hours on CPU for a large library): done here, it
     holds the write lock only per batch, other processes keep working in between, and a rebuild
     that is interrupted resumes from the cache instead of from zero. Rebuilt entities mostly have
     the same texts, so the locked phase below finds them in the cache."""
-    from .graph import embed_texts, entity_text
-
     rows = s.execute(select(Entity).where(Entity.type.notin_(("organism", "modality"))).order_by(Entity.id)).scalars().all()
     texts = list(dict.fromkeys(entity_text(e) for e in rows))
     for i in range(0, len(texts), PREWARM_BATCH):
         embed_texts(s, texts[i:i + PREWARM_BATCH])
         s.commit()
+        if progress:
+            progress("vectors", min(i + PREWARM_BATCH, len(texts)), len(texts))
     return len(texts)
+
+
+def _prewarm_pairs(s: Session, progress: Progress | None = None) -> int:
+    """The same for the reranker and the contradiction model: every free concept against its five
+    nearest *earlier* neighbours, which is what the replay below will ask. Merges can shift a
+    neighbour, so the replay may still compute a few pairs itself."""
+    from ..ml import get_nli
+    from ..ml.registry import configured
+
+    kinds = configured()
+    if "reranker" not in kinds and "nli" not in kinds:
+        return 0
+    nli = get_nli()
+    work: list[tuple[str, str, list[str]]] = []  # (type, text, neighbours' texts)
+    for etype in ("claim", "topic", "method", "dataset", "idea"):
+        ents = s.execute(select(Entity).where(Entity.type == etype).order_by(Entity.id)).scalars().all()
+        texts = [entity_text(e) for e in ents]
+        if len(texts) < 2:
+            continue
+        mat = np.concatenate([embed_texts(s, texts[i:i + PREWARM_BATCH]) for i in range(0, len(texts), PREWARM_BATCH)])
+        for i in range(1, len(texts)):
+            sims = mat[:i] @ mat[i]
+            near = np.argsort(-sims, kind="stable")[:5]
+            work.append((etype, texts[i], [texts[j] for j in near]))
+    for n, (etype, one, others) in enumerate(work):
+        if etype == "claim" and nli is not None:
+            nli_both_ways(s, nli, one, others)
+        rerank(s, one, others)
+        if n % 16 == 15 or n == len(work) - 1:
+            s.commit()  # the write lock is held for a second at a time
+            if progress:
+                progress("pairs", n + 1, len(work))
+    return len(work)
 
 
 class RebuildAborted(RuntimeError):
@@ -93,7 +140,9 @@ def preflight(s: Session) -> list[dict]:
     return out
 
 
-def rebuild(s: Session, backup: bool = True, force: bool = False) -> dict:
+def rebuild(s: Session, backup: bool = True, force: bool = False, progress: Progress | None = None) -> dict:
+    """``progress(step, done, total)`` is told about the slow part, the models' work ("vectors",
+    then "pairs"), which comes before anything is deleted, and then that the "graph" is built."""
     t0 = time.time()
     warnings: list[str] = []
     bad = preflight(s)
@@ -115,10 +164,16 @@ def rebuild(s: Session, backup: bool = True, force: bool = False) -> dict:
     # what re-indexes the library for it
     from ..config import adopt_file_embedder
     from ..ml import get_embedder, reset_models
+    from ..ml.registry import ensure_downloaded
 
     adopt_file_embedder()
     reset_models()
-    prewarmed = _prewarm_embeddings(s)
+    ensure_downloaded()
+    s.info[CACHE_USED] = set()
+    prewarmed = _prewarm_embeddings(s, progress)
+    _prewarm_pairs(s, progress)
+    if progress:
+        progress("graph", 0, 0)
     # ids are handles (UI URLs, CLI, MCP, review items): remember them so the same key gets the same
     # id back, and a new entity never inherits the id of one that is gone
     id_plan = dict(s.execute(select(Entity.key, Entity.id)).all())
@@ -175,9 +230,8 @@ def rebuild(s: Session, backup: bool = True, force: bool = False) -> dict:
     from .materialize import reconcile_cards
 
     cards = reconcile_cards(g)
-    from .graph import prune_vector_cache
-
     pruned = prune_vector_cache(s)
+    s.info.pop(CACHE_USED, None)
     hv = {"entity": max(g.next_id - 1, s.execute(select(func.coalesce(func.max(Entity.id), 0))).scalar_one()),
           "review_item": max(g.next_item_id - 1,
                              s.execute(select(func.coalesce(func.max(ReviewItem.id), 0))).scalar_one())}

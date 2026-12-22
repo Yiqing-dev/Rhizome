@@ -64,6 +64,42 @@ export function useJob(kind: string, onDone?: (j: JobView) => void, payload?: Re
   return { job, running: !!job && (job.status === "queued" || job.status === "running"), start };
 }
 
+/** The model downloads and rebuilds under way, whoever started them (a page reload picks them up
+ * again). `wanted` holds the models being fetched, `ended` the last of these jobs to finish while
+ * watching; `onChange` runs after each. Call `follow` after starting one. */
+export function useModelJobs(onChange: () => void): {
+  download: JobView | null; wanted: Record<string, string>; rebuild: JobView | null; ended: JobView | null; follow: () => void;
+} {
+  const [active, setActive] = useState<JobView[]>([]);
+  const [ended, setEnded] = useState<JobView | null>(null);
+  const seen = useRef<number[]>([]);
+  const timer = useRef(0);
+  const alive = useRef(true);
+  const change = useRef(onChange);
+  change.current = onChange;
+  const follow = useCallback(() => {
+    window.clearTimeout(timer.current);
+    api.activeJobs().then(async (r) => {
+      const now = r.jobs.filter((j) => j.kind === "download_model" || j.kind === "rebuild");
+      const gone = seen.current.filter((id) => !now.some((j) => j.id === id));
+      seen.current = now.map((j) => j.id);
+      const last = gone.length ? await api.job(gone[gone.length - 1]) : null;
+      if (!alive.current) return;
+      setActive(now);
+      if (last) { setEnded(last); change.current(); } else if (now.length) setEnded(null);
+      if (now.length) timer.current = window.setTimeout(follow, 1000);
+    }).catch(() => { if (alive.current && seen.current.length) timer.current = window.setTimeout(follow, 3000); });
+  }, []);
+  useEffect(() => {
+    alive.current = true;
+    follow();
+    return () => { alive.current = false; window.clearTimeout(timer.current); };
+  }, [follow]);
+  const pick = (kind: string) => active.find((j) => j.kind === kind && j.status === "running") ?? active.find((j) => j.kind === kind) ?? null;
+  const wanted = Object.assign({}, ...active.filter((j) => j.kind === "download_model").map((j) => j.payload.models)) as Record<string, string>;
+  return { download: pick("download_model"), wanted, rebuild: pick("rebuild"), ended, follow };
+}
+
 /** Re-run `reload` when the window comes back (another window, Claude or the inbox may have
  * changed the library meanwhile) and when this app reports a change of its own ("rhz:changed",
  * dispatched by api.ts after every write). */

@@ -174,8 +174,8 @@ class RemoteTarget(BaseModel):
 
 class Thresholds(BaseModel):
     """Score bars. The defaults are for the built-in lexical models; THRESHOLD_PROFILES holds the
-    starting points for the other embedders (their score scales differ), and a value you set
-    yourself keeps winning across a model switch."""
+    starting points for the other models (their score scales differ), and a value you set yourself
+    keeps winning across a model switch."""
 
     merge_auto: float = 0.9  # >= : merge automatically
     merge_review: float = 0.6  # [review, auto) : review queue; below: new entity
@@ -190,13 +190,25 @@ class Thresholds(BaseModel):
     topic_relation_min: float = 0.35  # reranker score from which a new topic's neighbour is worth a breadth question
     code_sim_min: float = 0.2  # recall from code: vector similarity below which a snippet is ignored
     code_rel_min: float = 0.3  # ... and reranker relevance below which an asset is not shown
+    # Two claims, read by the contradiction model in both directions; the weaker direction counts.
+    # Set on 1,078 pairs of SciFact claims: 0.9 finds 63% of the contradicting pairs and flags 0.6%
+    # of unrelated neighbours (without a bar: 86% and 23%).
+    claim_contradicts: float = 0.9  # >= : contradiction, to the review queue
+    # The contradiction model takes two claims to be about one event and calls unrelated ones opposed.
+    # The reranker's score (the better direction) tells; it is low for opposites too, so only a
+    # score of practically nothing counts: 0.001 keeps every contradicting pair found above.
+    claim_related: float = 0.0  # < : about different things, no contradiction (0: not asked)
+    claim_same: float = 0.95  # >= : each claim entails the other, merged
+    claim_supports: float = 0.98  # >= : the paper also supports the more general claim it entails
 
 
-# Starting points per embedder (cosine of bge-m3 is denser near the top than the hashing model's).
+# Starting points per model. Embedder rows hold the bars on vector similarity, reranker rows the bars
+# on reranker scores: the two are chosen independently.
 THRESHOLD_PROFILES: dict[str, dict[str, float]] = {
-    "hashing": {},
-    "bge-m3": {"merge_auto": 0.92, "merge_review": 0.72, "synthesis_sim": 0.62, "recall_min": 0.35,
-               "retro_rerank_min": 0.35, "topic_relation_min": 0.4, "code_sim_min": 0.3, "code_rel_min": 0.35},
+    "bge-m3": {"synthesis_sim": 0.62, "code_sim_min": 0.3},
+    "e5-small": {"synthesis_sim": 0.88, "code_sim_min": 0.78},  # its cosines sit between 0.75 and 1
+    "bge-reranker-v2-m3": {"merge_auto": 0.92, "merge_review": 0.45, "recall_min": 0.35, "retro_rerank_min": 0.35,
+                           "topic_relation_min": 0.15, "code_rel_min": 0.35, "claim_related": 0.001},
 }
 
 
@@ -224,7 +236,7 @@ class Settings(BaseSettings):
     contact_email: str | None = None  # OpenAlex polite pool, NCBI E-utilities etiquette
     ncbi_api_key: str | None = None  # raises NCBI's limit from 3 to 10 requests per second
 
-    embedder: Literal["hashing", "bge-m3"] = "hashing"
+    embedder: Literal["hashing", "e5-small", "bge-m3"] = "hashing"
     reranker: Literal["lexical", "bge-reranker-v2-m3"] = "lexical"
     nli: Literal["none", "mdeberta"] = "none"
     local_llm_path: Path | None = None  # GGUF file for Qwen3.5-2B; None disables
@@ -248,8 +260,8 @@ class Settings(BaseSettings):
         return self
 
     def thresholds_for(self, embedder: str) -> Thresholds:
-        """The embedder's profile, overlaid with the values set explicitly (settings.json, env)."""
-        base = dict(THRESHOLD_PROFILES.get(embedder) or {})
+        """The models' profiles, overlaid with the values set explicitly (settings.json, env)."""
+        base = {**THRESHOLD_PROFILES.get(embedder, {}), **THRESHOLD_PROFILES.get(self.reranker, {})}
         base.update({k: getattr(self.thresholds, k) for k in self._thresholds_set})
         return Thresholds(**base)
 

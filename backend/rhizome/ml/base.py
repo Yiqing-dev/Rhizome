@@ -3,11 +3,11 @@
 
 from __future__ import annotations
 
-from typing import Literal, Protocol
+from typing import Protocol
 
 import numpy as np
 
-NliLabel = Literal["entailment", "neutral", "contradiction"]
+ENTAILS, NEUTRAL, CONTRADICTS = 0, 1, 2  # columns of Nli.probs
 
 
 class Embedder(Protocol):
@@ -28,5 +28,5 @@ class Reranker(Protocol):
 class Nli(Protocol):
     name: str
 
-    def classify(self, premise: str, hypothesis: str) -> tuple[NliLabel, float]:
-        ...
+    def probs(self, pairs: list[tuple[str, str]]) -> np.ndarray:
+        """(premise, hypothesis) pairs -> float32 (n, 3): P(entails), P(neutral), P(contradicts)."""

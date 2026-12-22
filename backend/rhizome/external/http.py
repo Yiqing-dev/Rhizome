@@ -21,7 +21,7 @@ from ..config import get_settings
 _ssl_context: Any = None
 
 
-def _verify() -> Any:
+def tls_context() -> Any:
     global _ssl_context
     if _ssl_context is None:
         try:
@@ -38,7 +38,7 @@ def _verify() -> Any:
 def client(timeout: float = 15.0) -> httpx.Client:
     s = get_settings()
     ua = f"Rhizome/{__version__}" + (f" (mailto:{s.contact_email})" if s.contact_email else "")
-    return httpx.Client(timeout=timeout, headers={"User-Agent": ua}, follow_redirects=True, verify=_verify())
+    return httpx.Client(timeout=timeout, headers={"User-Agent": ua}, follow_redirects=True, verify=tls_context())
 
 
 _status: dict[str, dict[str, Any]] = {}

@@ -329,9 +329,10 @@
     "question": {
       "merge": "Are “{{a_name}}” and “{{b_name}}” the same concept?",
       "topic_relation": "How are “{{a_name}}” and “{{b_name}}” related?",
-      "contradiction": "Does the new paper contradict “{{claim_text}}”?",
+      "contradiction": "Do these two claims contradict each other?",
       "retro_tag": "How does “{{name}}” relate to “{{topic_name}}”?",
-      "synthesis": "Is the link between “{{a_name}}” and “{{b_name}}” useful?"
+      "synthesis": "Is the link between “{{a_name}}” and “{{b_name}}” useful?",
+      "same_claim": "Do these two claims say the same thing?"
     },
     "action": {
       "merge": "Merge",
@@ -339,14 +340,15 @@
       "skip": "Skip",
       "a_is_a_b": "A is part of B",
       "b_is_a_a": "B is part of A",
-      "accept": "Yes, contradicts",
+      "accept": "Yes, they contradict",
       "reject": "No",
       "about": "About",
       "applicable_to": "Applicable to",
       "none": "Unrelated",
       "useful": "Useful",
       "useless": "Not useful",
-      "apply": "Apply"
+      "apply": "Apply",
+      "contradict": "They contradict"
     },
     "side_a": "A",
     "side_b": "B",
@@ -356,11 +358,11 @@
     "agent": {
       "suggests": "Claude suggests: {{action}}",
       "no_answer": "Claude could not decide this one ({{error}}).",
-      "hint": "Claude can look at both topics in your library (definitions, papers, shared material) and suggest an answer. Suggestions are never applied without you.",
+      "hint": "Claude can compare both topics or claims with what your library holds on them (definitions, papers, evidence) and suggest an answer. That material goes to the Anthropic API. Suggestions are never applied without you.",
       "run": "Ask Claude ({{n}})",
       "running": "Claude is judging…",
       "apply": "Apply confident suggestions ({{n}})",
-      "apply_confirm": "Apply Claude's suggestion to {{n}} items with at least {{pct}}% confidence? Each becomes a decision you can undo under Decisions.",
+      "apply_confirm": "Apply Claude's suggestion to {{n}} items with at least {{pct}}% confidence? Each becomes a decision you can undo under Decisions. Merging two claims is not included: confirm those one by one.",
       "applied": "Applied {{n}} suggestions. Undo any of them under Decisions.",
       "done": "Claude judged {{judged}} items; {{remaining}} still waiting.",
       "skipped": "Claude did not run: {{reason}}",
@@ -388,7 +390,10 @@
       "confirm": "Confirm",
       "reject": "Hide",
       "group": "New parent"
-    }
+    },
+    "known_claim": "Claim in the library",
+    "inferred": "inferred",
+    "limits": "Limits"
   },
   "cards": {
     "title": "Review cards",
@@ -446,7 +451,7 @@
     "inbox": "Inbox",
     "offline": "Offline (no OpenAlex / NCBI / GitHub lookups)",
     "models": "Local models",
-    "models_hint": "Models are downloaded on first use and can be switched off individually. Thresholds must be re-calibrated after switching.",
+    "models_hint": "These models find related papers and matching claims across wordings and languages. A model is downloaded once when you choose it, then runs on this computer; your library keeps working meanwhile and is recomputed when the model is ready.",
     "embedder": "Embedding",
     "reranker": "Reranker",
     "nli": "Claim relations (NLI)",
@@ -491,7 +496,7 @@
     "infer_on_import": "Use the model while importing",
     "infer_on_import_hint": "Off, imports make no model calls: template review questions, topic questions to the review queue. Ask Claude on the review queue and reading new papers are unaffected. On, imports start with template questions and a background job asks the model afterwards, so imports stay fast.",
     "anthropic_see_panel": "The model and key are set in the Claude API panel above.",
-    "models_not_installed": "This build ships with the built-in lightweight models only. bge-m3, the reranker and NLI need the Python model packages, which are too large to bundle.",
+    "models_not_installed": "This installation has no model runtime, so only the built-in models work. For a source install, run: pip install \"./backend[models]\"",
     "backups": "Backups",
     "backups_hint": "The library is backed up once a day (whenever the last daily backup is older than 20 hours); the newest 14 daily backups are kept and manual backups are never deleted. Point the backup folder at another disk or a synced cloud folder: backups are closed, complete copies and safe to sync, unlike the live data folder.",
     "backups_dir": "Backup folder",
@@ -518,7 +523,7 @@
     "advanced": "Advanced",
     "advanced_hint": "Data folder, models, remote snapshots, review limits. Nothing here is needed day to day.",
     "inference_anthropic": "Anthropic API (Claude)",
-    "anthropic_hint": "Judgements (topic relation, broader / narrower, flashcard text) go out as one short request each; topic relations, topic and tree organisation are proposed by a Claude agent that reads the library first (Review queue → Ask Claude). A paper's full text leaves the machine only when you drop its PDF into \"Let Claude read a new paper\" on the Home page. Safety fallbacks are on: a declined request is retried on a fallback model inside the same call.",
+    "anthropic_hint": "Judgements (topic relation, broader / narrower, flashcard text) go out as one short request each; topic relations, topic and tree organisation are proposed by a Claude agent that reads the library first (Review queue → Ask Claude). Two claims are compared with the evidence sentences and limits of a few papers behind each. A paper's full text leaves the machine only when you drop its PDF into \"Let Claude read a new paper\" on the Home page. Safety fallbacks are on: a declined request is retried on a fallback model inside the same call.",
     "anthropic_model": "Model",
     "anthropic_key": "API key",
     "anthropic_key_save": "Save key",
@@ -559,7 +564,16 @@
     "accent_amber": "Amber",
     "accent_graphite": "Graphite",
     "agent_review_limit": "Items per “Ask Claude” run",
-    "agent_review_limit_hint": "How many items one click on the review queue judges at most; each takes a few requests, cached verdicts do not count. Adjustable beside the button too."
+    "agent_review_limit_hint": "How many items one click on the review queue judges at most; each takes a few requests, cached verdicts do not count. Adjustable beside the button too.",
+    "embedder_hint": "Finds similar texts by meaning. multilingual-e5-small gives most of the benefit; bge-m3 is larger and slower.",
+    "reranker_hint": "Re-reads the best candidates in search and when looking for duplicates. Slower on old computers.",
+    "nli_hint": "Checks whether two claims agree or contradict each other. Off: only the wording is compared.",
+    "model_size": "{{size}} download",
+    "model_here": "downloaded",
+    "model_downloading": "Downloading {{model}}: {{done}} of {{total}}",
+    "model_cancel": "Stop the download",
+    "model_download_starts": "Preparing the download…",
+    "model_download_failed": "The model was not downloaded; the library still uses the one before. Choose it again to continue where it stopped."
   },
   "lang": {
     "short_en": "EN",
@@ -589,15 +603,23 @@
     "openalex_type": "OpenAlex type"
   },
   "models": {
-    "unavailable": "The models chosen in settings ({{models}}) cannot be loaded by this program, so importing and searching will fail. The installed desktop app runs the built-in models only.",
+    "unavailable": "The models chosen in settings ({{models}}) cannot be loaded by this program, so importing and searching will fail.",
     "use_builtin": "Use built-in models and rebuild",
     "switched": "Switched to the built-in models; rebuilding in the background.",
-    "index_stale": "The library's vectors were made with {{index}}; the current model is {{current}}. Rebuild once to resume searching and importing."
+    "index_stale": "The library's vectors were made with {{index}}; the current model is {{current}}. Rebuild once to resume searching and importing.",
+    "files_missing": "The files of the chosen models ({{models}}) are not on this computer, so importing and searching will fail.",
+    "download": "Download them",
+    "downloading": "The chosen models are being downloaded. Importing and searching work again when they are complete."
   },
   "jobs": {
     "running": "Running…",
     "rebuild_done": "Rebuild finished: {{entities}} entities in {{seconds}} s.",
-    "rebuilding_banner": "The library is being rebuilt. You can browse and search meanwhile; changes are paused (dropped files are processed when it finishes)."
+    "rebuilding_banner": "The library is being rebuilt. You can browse and search meanwhile; changes are paused (dropped files are processed when it finishes).",
+    "step": {
+      "vectors": "Reading texts: {{done}} of {{total}}",
+      "pairs": "Comparing candidates: {{done}} of {{total}}",
+      "graph": "Rebuilding the graph…"
+    }
   },
   "decisions": {
     "title": "Decisions",
@@ -624,7 +646,8 @@
       "edit_text": "edit text",
       "create_idea": "new idea",
       "retract": "withdraw exports",
-      "reject_entity": "reject asset"
+      "reject_entity": "reject asset",
+      "contradict": "mark as contradicting"
     }
   },
   "edit": {

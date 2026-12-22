@@ -178,9 +178,12 @@ def rhz_related(entity: str) -> str:
 @mcp.tool(annotations=READ)
 def rhz_queue(kind: str | None = None, limit: int = 20, offset: int = 0) -> str:
     """Page through the review queue. kinds: merge, topic_relation, contradiction, retro_tag, synthesis.
-    Each item lists the allowed actions and both sides' aliases and connections. Topic items may
-    carry `payload.agent`: an earlier verdict of the Rhizome topic agent (action, confidence,
-    reason) for you to weigh, not a decision."""
+    Each item lists the allowed actions and both sides' aliases and connections; a claim also lists
+    `statements`: what the papers behind it say, with year, evidence, strength and stated limits.
+    Compare those, not only the wording: two claims are one (`merge`) only when direction and scope
+    match, `contradict` when both cannot hold under the same conditions, else `distinct`. Topic and
+    claim items may carry `payload.agent`: an earlier verdict of Rhizome's own Claude agent (action,
+    confidence, reason) for you to weigh, not a decision."""
     return _j(_call(lambda c: c.queue(kind, limit, offset)))
 
 

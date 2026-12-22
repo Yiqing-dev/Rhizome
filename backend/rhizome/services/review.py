@@ -5,10 +5,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from ..db.models import ReviewItem, utcnow
+from ..db.models import Edge, Entity, EntityAlias, ReviewItem, Work, utcnow
 from ..pipeline import decisions
 from ..pipeline.graph import Graph
 
@@ -20,6 +20,15 @@ ACTIONS = {
     "synthesis": ("useful", "useless", "skip"),
     "suggestion": ("apply", "skip"),  # an edit proposed by the topic organiser: one decision
 }
+# Two claims: a wrong merge mixes the evidence of two findings, so the first (default) choice keeps
+# them apart, and "they contradict" is an answer too.
+CLAIM_ACTIONS = ("distinct", "contradict", "merge", "skip")
+
+
+def actions_for(it: ReviewItem) -> tuple[str, ...]:
+    if it.kind == "merge" and (it.payload or {}).get("type") == "claim":
+        return CLAIM_ACTIONS
+    return ACTIONS.get(it.kind, ("skip",))
 
 
 def list_items(s: Session, kind: str | None = None, limit: int = 50, offset: int = 0) -> dict[str, Any]:
@@ -32,7 +41,7 @@ def list_items(s: Session, kind: str | None = None, limit: int = 50, offset: int
     out = []
     for it in items:
         d = {"id": it.id, "kind": it.kind, "payload": it.payload, "score": it.score,
-             "actions": ACTIONS.get(it.kind, ("skip",)), "created_at": it.created_at.isoformat()}
+             "actions": actions_for(it), "created_at": it.created_at.isoformat()}
         d["context"] = _context(g, it)
         out.append(d)
     return {"items": out, "total": s.execute(cq).scalar_one(), "agent": agent_summary(s)}
@@ -42,7 +51,7 @@ APPLY_MIN = 0.8  # default confidence for "apply the agent's suggestions"
 
 
 def _agent_items(s: Session) -> list[ReviewItem]:
-    """Items an agent has an opinion on: topic questions, and the organiser's suggestions."""
+    """Items Claude has an opinion on: topic and claim questions, and the organiser's suggestions."""
     from ..inference.agent import ACTIONS, eligible
 
     kinds = (*ACTIONS, "suggestion")
@@ -53,7 +62,9 @@ def _agent_items(s: Session) -> list[ReviewItem]:
 
 def _applicable(it: ReviewItem, min_confidence: float) -> bool:
     v = (it.payload or {}).get("agent") or {}
-    return (v.get("action") not in (None, "skip") and v.get("action") in ACTIONS.get(it.kind, ())
+    if v.get("action") == "merge" and actions_for(it) == CLAIM_ACTIONS:
+        return False  # one claim out of two findings: the user confirms each of these
+    return (v.get("action") not in (None, "skip") and v.get("action") in actions_for(it)
             and float(v.get("confidence") or 0) >= min_confidence)
 
 
@@ -70,8 +81,9 @@ def agent_summary(s: Session) -> dict[str, Any]:
 
 
 def apply_agent(s: Session, min_confidence: float = APPLY_MIN) -> dict[str, Any]:
-    """Resolve every topic question whose agent verdict reaches `min_confidence` with that verdict,
-    as if the user had pressed the button: ordinary decisions, listed and undoable in Decisions."""
+    """Resolve every question whose verdict from Claude reaches `min_confidence` with that verdict, as
+    if the user had pressed the button: ordinary decisions, listed and undoable in Decisions. Merging
+    two claims is left to the user."""
     applied: dict[str, int] = {}
     for it in _agent_items(s):
         if not _applicable(it, min_confidence):
@@ -86,10 +98,6 @@ def apply_agent(s: Session, min_confidence: float = APPLY_MIN) -> dict[str, Any]
 def _context(g: Graph, it: ReviewItem) -> dict[str, Any]:
     """Both sides' aliases, definition and three representative connections (cheap queries: a
     queue page asks for this for every item, and a side may be a hub with thousands of edges)."""
-    from sqlalchemy import or_
-
-    from ..db.models import Edge, Entity, EntityAlias
-
     ctx = {}
     for side in ("a", "b", "key", "claim", "topic", "new_claim"):
         key = it.payload.get(side)
@@ -109,7 +117,23 @@ def _context(g: Graph, it: ReviewItem) -> dict[str, Any]:
                 conns.append({"type": ed.type, "direction": "out" if out else "in", "name": other.canonical_name})
         ctx[side] = {"id": e.id, "name": e.canonical_name, "type": e.type, "aliases": list(aliases),
                      "definition": (e.attrs or {}).get("definition"), "connections": conns}
+        if e.type == "claim":
+            ctx[side]["statements"] = claim_statements(g, e)
     return ctx
+
+
+def claim_statements(g: Graph, claim: Entity, limit: int = 3) -> list[dict[str, Any]]:
+    """What the papers behind a claim say: year, evidence, kind and strength of the evidence and the
+    limits they state. Whether two claims agree cannot be told from their wording alone."""
+    rows = g.s.execute(select(Edge, Entity, Work.year).join(Entity, Entity.id == Edge.src)
+                       .outerjoin(Work, Work.entity_id == Entity.id)
+                       .where(Edge.dst == claim.id, Edge.type.in_(("supports", "contradicts")),
+                              Edge.status != "rejected", Entity.type == "work").order_by(Edge.id)).all()
+    rows.sort(key=lambda r: bool((r[0].attrs or {}).get("via")))  # the papers' own statements first
+    return [{"work_id": w.id, "paper": w.canonical_name, "year": year, "stance": ed.type, "evidence": ed.evidence,
+             "inferred": bool((ed.attrs or {}).get("via")),
+             **{k: (ed.attrs or {}).get(k) for k in ("evidence_type", "strength", "boundary")}}
+            for ed, w, year in rows[:limit]]
 
 
 def resolve(s: Session, item_id: int, action: str, note: str | None = None) -> dict[str, Any]:
@@ -118,13 +142,13 @@ def resolve(s: Session, item_id: int, action: str, note: str | None = None) -> d
         raise LookupError(item_id)
     if it.status != "pending":
         return {"id": it.id, "status": it.status}
-    if action not in ACTIONS.get(it.kind, ()):
+    if action not in actions_for(it):
         raise ValueError(f"action {action} not valid for {it.kind}")
     g = Graph(s)
     p = dict(it.payload)
     # keys in the payload may have been merged since the item was queued: follow redirects, and
     # drop the item if both sides already ended up as one entity
-    for k in ("a", "b", "key", "topic", "claim", "work"):
+    for k in ("a", "b", "key", "topic", "claim", "new_claim", "work"):
         if isinstance(p.get(k), str):
             p[k] = g.resolve_key(p[k])
     if it.kind in ("merge", "topic_relation") and p["a"] == p["b"]:
@@ -152,8 +176,8 @@ def _apply(s: Session, g: Graph, it: ReviewItem, p: dict[str, Any], action: str,
     elif it.kind == "merge":
         if action == "merge":
             made = decisions.record(g, "merge", {"from": p["a"], "into": p["b"]})
-        else:
-            made = decisions.record(g, "distinct", {"a": p["a"], "b": p["b"]})
+        else:  # distinct | contradict
+            made = decisions.record(g, action, {"a": p["a"], "b": p["b"]})
     elif it.kind == "topic_relation":
         if action == "merge":
             made = decisions.record(g, "merge", {"from": p["a"], "into": p["b"]})
@@ -164,7 +188,10 @@ def _apply(s: Session, g: Graph, it: ReviewItem, p: dict[str, Any], action: str,
         else:
             made = decisions.record(g, "distinct", {"a": p["a"], "b": p["b"]})
     elif it.kind == "contradiction":
-        if action == "accept":
+        new = p.get("new_claim")
+        if action == "accept" and p.get("stance") != "contradicts" and new and new != p["claim"] and g.by_key(new):
+            made = decisions.record(g, "contradict", {"a": new, "b": p["claim"]})
+        elif action == "accept":
             # the paper's claim contradicts the existing one; when the paper itself argued *against*
             # its claim, it is on the existing claim's side
             etype = "supports" if p.get("stance") == "contradicts" else "contradicts"

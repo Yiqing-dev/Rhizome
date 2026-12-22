@@ -131,7 +131,12 @@ export interface TopicPage {
 export interface ReviewItem {
   id: number; kind: string; payload: Record<string, any>; score: number; actions: string[]; created_at: string;
   context: Record<string, { id: number; name: string; type: string; aliases: string[]; definition?: string;
-    connections: { type: string; direction: string; name: string }[] }>;
+    connections: { type: string; direction: string; name: string }[]; statements?: ClaimStatement[] }>;
+}
+/** What one paper behind a claim says about it. */
+export interface ClaimStatement {
+  work_id: number; paper: string; year: number | null; stance: "supports" | "contradicts"; evidence: string | null; inferred: boolean;
+  evidence_type: string | null; strength: string | null; boundary: string | null;
 }
 export interface OrganiseRun { summary?: string; queued?: number; by_what?: Record<string, number>; at?: string; error?: string; stopped?: string; skipped?: string }
 export interface ImportResult {
@@ -159,6 +164,7 @@ export interface Decision { id: number; op: string; payload: Record<string, unkn
 export interface JobView {
   id: number; kind: string; status: "queued" | "running" | "done" | "failed"; payload: Record<string, unknown>;
   result: Record<string, any> | null; error: string | null; created_at: string | null; started_at: string | null; finished_at: string | null;
+  progress?: { step?: string; model?: string; done?: number; total?: number } | null;
 }
 export interface FailedFile { name: string; report: string | null; repairable: string[]; has_pdf: boolean; modified: string }
 
@@ -176,7 +182,8 @@ export interface AnthropicCheck {
 
 export interface SystemInfo {
   frozen: boolean; platform: string; app_dir: string | null; portable: boolean; data_dir: string; default_data_dir: string;
-  inbox: string; logs: string; models_dir: string; models_available: boolean; local_llm_available: boolean;
+  inbox: string; logs: string; models_dir: string; models_available: boolean;
+  models: { key: string; kind: string; bytes: number; downloaded: boolean }[]; local_llm_available: boolean;
   anthropic_available: boolean; secrets: Record<string, "env" | "keyring" | null>;
   cli: string[]; claude_desktop: Record<string, unknown>; claude_config_paths: string[];
   backups: BackupStatus;

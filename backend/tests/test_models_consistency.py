@@ -72,11 +72,12 @@ def test_rebuild_adopts_the_configured_model(library, session):
     assert session.get(KV, INDEX_MODEL_KEY).v["model"] == get_embedder().name
 
 
-def test_switching_embedder_in_the_app_queues_a_rebuild(settings, monkeypatch):
+def test_switching_a_model_in_the_app_queues_a_rebuild(settings, monkeypatch):
     from rhizome.api.app import create_app
-    from rhizome.ml import registry
+    from rhizome.ml import hf, registry
 
     monkeypatch.setattr(registry, "_importable", lambda m: True)
+    monkeypatch.setattr(hf, "is_downloaded", lambda key, models_dir: True)
     app = create_app(settings, start_worker=False)
     c = TestClient(app)
     c.headers["Authorization"] = f"Bearer {app.state.token}"
@@ -84,6 +85,8 @@ def test_switching_embedder_in_the_app_queues_a_rebuild(settings, monkeypatch):
     r = c.patch("/settings", json={"embedder": "bge-m3"}).json()
     assert r["rebuild_job"]
     assert c.get(f"/jobs/{r['rebuild_job']}").json()["kind"] == "rebuild"
+    # merges and claim links came from the other two models, so switching them counts as well
+    assert c.patch("/settings", json={"nli": "mdeberta"}).json()["rebuild_job"]
 
 
 def test_synthesis_bar_is_bounded_per_model_and_resettable(settings, session):

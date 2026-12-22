@@ -60,12 +60,10 @@ def running_server_url() -> str | None:
 # ---- info / folders -------------------------------------------------------------------------
 
 def models_available() -> bool:
-    try:
-        import sentence_transformers  # noqa: F401
+    """ONNX Runtime is here, so the optional models can be downloaded and run."""
+    from .ml.registry import missing_runtime
 
-        return True
-    except ImportError:
-        return False
+    return missing_runtime() is None
 
 
 def local_llm_available() -> bool:
@@ -92,6 +90,8 @@ def cli_command() -> list[str]:
 
 
 def info() -> dict[str, Any]:
+    from .ml.registry import catalogue
+
     st = get_settings()
     return {
         "frozen": bool(getattr(sys, "frozen", False)),
@@ -104,6 +104,7 @@ def info() -> dict[str, Any]:
         "logs": str(st.logs_dir),
         "models_dir": str(st.models_dir),
         "models_available": models_available(),
+        "models": catalogue(st),
         "local_llm_available": local_llm_available(),
         "anthropic_available": anthropic_available(),
         "secrets": {name: secret_source(name) for name in ENV_VARS},

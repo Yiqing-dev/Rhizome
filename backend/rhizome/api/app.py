@@ -757,26 +757,35 @@ def create_app(settings: Settings | None = None, read_only: bool = False, start_
         patch = body.model_dump(exclude_unset=True)
         if "remotes" in patch:  # ssh targets and options run commands: settings.json / CLI only
             raise HTTPException(422, _("api.settings_file_only", field="remotes"))
-        from ..ml.registry import BUILTIN, NEEDS, _importable
+        from ..inference import reset_backend
+        from ..ml import reset_models
+        from ..ml.registry import BUILTIN, missing_runtime
 
-        for kind in BUILTIN:
-            if patch.get(kind) not in (None, BUILTIN[kind]) and not _importable(NEEDS[kind]):
-                raise HTTPException(422, _("ml.unavailable", kind=kind, model=patch[kind], module=NEEDS[kind]))
-        old_embedder = get_settings().embedder
+        for kind, builtin in BUILTIN.items():
+            if patch.get(kind) not in (None, builtin) and missing_runtime():
+                raise HTTPException(422, _("ml.unavailable", kind=kind, model=patch[kind], module=missing_runtime()))
+        before = get_settings()
+        fetch = {k: patch.pop(k) for k in BUILTIN if k in patch and jobs.needs_download(k, patch[k])}
+        settled = [k for k in BUILTIN if k in patch]
+        if fetch and patch.get("offline", before.offline):
+            raise HTTPException(422, _("ml.offline", model=", ".join(fetch.values())))
         try:
             update_settings(patch)
         except ValueError as e:
             raise HTTPException(422, str(e))
-        rebuild_job = None
-        if get_settings().embedder != old_embedder:  # new vectors for everything: rebuild now
+        model_job = rebuild_job = None
+        if fetch or settled:
             with session_scope() as s:
-                rebuild_job = jobs.enqueue(s, "rebuild", {}).id
-        from ..inference import reset_backend
-        from ..ml import reset_models
-
+                job = jobs.want_models(s, fetch, settled)
+                model_job = job.id if job else None
         reset_models()
         reset_backend()
-        return {**get_settings_ep(), "rebuild_job": rebuild_job}
+        after = get_settings()
+        if any(getattr(after, k) != getattr(before, k) for k in BUILTIN):
+            # vectors, merges and claim links all came from the models: work them out again
+            with session_scope() as s:
+                rebuild_job = jobs.enqueue(s, "rebuild", {}).id
+        return {**get_settings_ep(), "rebuild_job": rebuild_job, "model_job": model_job}
 
     @app.post("/settings/secret", dependencies=W)
     def set_secret_ep(body: SecretBody) -> dict[str, Any]:

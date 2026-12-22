@@ -8,7 +8,7 @@ import { Skeleton } from "./components/Skeleton";
 import { isLocked, refresh as refreshImport, useImport } from "./importStore";
 import { showToast, Toasts } from "./components/Toast";
 import { ChevronIcon, Mark, SearchIcon } from "./components/icons";
-import { useJob, useRefreshOnFocus } from "./hooks";
+import { useJob, useModelJobs, useRefreshOnFocus } from "./hooks";
 import { backendLang, setLanguage } from "./i18n";
 import { go, href, useRoute } from "./router";
 import Home from "./pages/Home";
@@ -91,17 +91,24 @@ function LangToggle() {
  * so say it on every page and offer the fix. */
 function ModelBanner() {
   const { t } = useTranslation();
-  const [problems, setProblems] = useState<{ kind: string; model: string }[]>([]);
+  const [problems, setProblems] = useState<{ kind: string; model: string; missing: string }[]>([]);
   const [stale, setStale] = useState<{ model: string | null; current: string | null } | null>(null);
   const [done, setDone] = useState(false);
   const rebuild = useJob("rebuild", () => setStale(null));
-  useEffect(() => {
+  const check = useCallback(() => {
     api.system().then((s) => {
       setProblems(s.model_problems ?? []);
       setStale(s.index?.stale ? s.index : null);
     }).catch(() => undefined);
   }, []);
-  if (!problems.length && stale) {
+  useEffect(check, [check]);
+  const { download: fetching, rebuild: rebuilding, ended, follow } = useModelJobs(check);
+  useEffect(() => { if (ended?.kind === "download_model" && ended.status === "failed") showToast((ended.error ?? "").split("\n")[0]); }, [ended]);
+  const fetchFiles = async () => {  // choosing the same models again fetches what is missing
+    await api.patchSettings(Object.fromEntries(problems.map((p) => [p.kind, p.model]))).catch((e) => showToast(errorText(e, t)));
+    follow();
+  };
+  if (!problems.length && stale && (!rebuilding || rebuild.running)) {  // a new model rebuilds by itself
     return (
       <div className="notice warn banner">
         <div className="row wrap">
@@ -113,17 +120,19 @@ function ModelBanner() {
     );
   }
   if (!problems.length) return null;
+  if (fetching) return <div className="notice warn banner">{t("models.downloading")}</div>;
   const useBuiltin = async () => {
-    await api.patchSettings({ embedder: null, reranker: null, nli: null });
-    await api.runJob("rebuild");
+    await api.patchSettings({ embedder: null, reranker: null, nli: null });  // rebuilds by itself
     setDone(true);
   };
+  const files = problems.every((p) => p.missing === "files");  // the runtime is fine, only the files are not here
   return (
     <div className={`notice banner ${done ? "ok" : "error"}`}>
       {done ? t("models.switched") : (
         <div className="row wrap">
-          <span className="grow">{t("models.unavailable", { models: problems.map((p) => p.model).join(", ") })}</span>
-          <button className="primary" onClick={useBuiltin}>{t("models.use_builtin")}</button>
+          <span className="grow">{t(files ? "models.files_missing" : "models.unavailable", { models: problems.map((p) => p.model).join(", ") })}</span>
+          {files && <button className="primary" onClick={fetchFiles}>{t("models.download")}</button>}
+          <button className={files ? "" : "primary"} onClick={useBuiltin}>{t("models.use_builtin")}</button>
         </div>
       )}
     </div>

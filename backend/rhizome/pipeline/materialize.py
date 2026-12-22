@@ -16,9 +16,8 @@ from ..i18n import _
 from ..inference.cache import cached, can_ask, judged
 from ..rxf.schema import RxfDocument, parse_stored, uses_ids
 from ..text import alias_default, norm, sha256
-from .canonicalize import is_user, resolve_claim, resolve_free, resolve_modality, resolve_organism
-from ..ml import get_reranker
-from .graph import Graph, embed_texts, knn
+from .canonicalize import is_user, link_contradiction, resolve_claim, resolve_free, resolve_modality, resolve_organism
+from .graph import Graph, embed_texts, knn, rerank
 
 log = logging.getLogger(__name__)
 
@@ -176,6 +175,11 @@ def _materialize_doc(g: Graph, ex: Extraction, doc: RxfDocument) -> Materialized
                     dedupe=f"contradiction:{work.key}|{other.key}", score=p_contra)
         remember(c, cr.entity)
         out.assets.append(cr.entity)
+    stated = {x.key: x for x in out.assets}  # only claims so far
+    for pair in g.contradict_pairs() if stated else ():
+        a, b = (g.by_key(k) for k in pair) if len(pair) == 2 else (None, None)
+        if a is not None and b is not None and a.id != b.id and (a.key in stated or b.key in stated):
+            link_contradiction(g, a, b, work)
 
     for d in doc.assets.datasets:
         ent = _dataset(g, d, checks, authoritative=d.role == "produces")
@@ -342,7 +346,7 @@ def _topic_relation_candidates(g: Graph, topic: Entity) -> None:
     neighbours = [n for n in neighbours if n is not None]
     if not neighbours:
         return
-    scores = get_reranker().score(topic.canonical_name, [n.canonical_name for n in neighbours])
+    scores = rerank(g.s, topic.canonical_name, [n.canonical_name for n in neighbours])
     distinct = g.distinct_pairs()
     for other, sc in zip(neighbours, scores):
         if sc < th.topic_relation_min or sc >= th.merge_review or frozenset((topic.key, other.key)) in distinct:

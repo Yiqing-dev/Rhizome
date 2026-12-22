@@ -101,7 +101,7 @@ def snapshot_warnings(path: Path, settings: Settings) -> list[str]:
     different schema revision than this code, older than a week, or indexed with a model this
     machine cannot load. Localised, for stderr."""
     from ..i18n import _
-    from ..ml.registry import NEEDS, _importable, embedder_setting_for
+    from ..ml.registry import embedder_setting_for, missing_runtime
 
     meta = snapshot_meta(path)
     out: list[str] = []
@@ -117,8 +117,8 @@ def snapshot_warnings(path: Path, settings: Settings) -> list[str]:
     except (KeyError, TypeError, ValueError):
         pass
     model = meta.get("index_model")
-    if model and embedder_setting_for(model) != "hashing" and not _importable(NEEDS["embedder"]):
-        out.append(_("cli.snapshot_model", model=model, module=NEEDS["embedder"]))
+    if model and embedder_setting_for(model) != "hashing" and missing_runtime():
+        out.append(_("cli.snapshot_model", model=model, module=missing_runtime()))
     return out
 
 

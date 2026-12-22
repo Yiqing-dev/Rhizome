@@ -28,8 +28,9 @@ use `rhz` anywhere) and the MCP server for Claude Desktop (Settings → *Connect
 writes `claude_desktop_config.json`, or use `"command": "<install>\\server\\rhz.exe", "args": ["mcp"]`).
 When the app is running, the CLI and MCP server talk to it; otherwise they open the library directly.
 
-Not bundled: the optional model packages (bge-m3, reranker, NLI, local LLM) — the built-in lightweight
-models are used. The Anthropic API backend and the credential store (`anthropic`, `keyring`) are bundled. The installer is not code-signed yet, so SmartScreen will warn on first run.
+The runtime of the optional local models (ONNX Runtime, tokenizers) is bundled; the models themselves are
+downloaded when chosen in Settings, and until then the built-in lightweight ones are used. Not bundled:
+the local LLM. The Anthropic API backend and the credential store (`anthropic`, `keyring`) are bundled. The installer is not code-signed yet, so SmartScreen will warn on first run.
 
 ## Build
 
@@ -37,7 +38,7 @@ CI does this on a clean Windows runner (`.github/workflows/release.yml`, run man
 
 ```powershell
 cd frontend; npm ci; npm run build; cd ..                     # UI into backend/rhizome/web
-pip install ./backend pyinstaller
+pip install -c desktop/constraints.txt "./backend[api,models]" pyinstaller
 cd desktop
 pyinstaller rhz.spec --noconfirm --distpath build --workpath build/pyi   # -> build\server\
 npm ci

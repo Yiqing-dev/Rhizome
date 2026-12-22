@@ -329,9 +329,10 @@
     "question": {
       "merge": "“{{a_name}}”和“{{b_name}}”是同一个概念吗？",
       "topic_relation": "“{{a_name}}”和“{{b_name}}”是什么关系？",
-      "contradiction": "新论文是否反驳了“{{claim_text}}”？",
+      "contradiction": "这两条论断互相矛盾吗？",
       "retro_tag": "“{{name}}”和主题“{{topic_name}}”是什么关系？",
-      "synthesis": "“{{a_name}}”和“{{b_name}}”之间的联系有用吗？"
+      "synthesis": "“{{a_name}}”和“{{b_name}}”之间的联系有用吗？",
+      "same_claim": "这两条论断说的是同一件事吗？"
     },
     "action": {
       "merge": "合并",
@@ -339,14 +340,15 @@
       "skip": "跳过",
       "a_is_a_b": "A 属于 B",
       "b_is_a_a": "B 属于 A",
-      "accept": "是，反驳",
+      "accept": "是，互相矛盾",
       "reject": "否",
       "about": "关于",
       "applicable_to": "可用于",
       "none": "无关",
       "useful": "有用",
       "useless": "无用",
-      "apply": "采纳"
+      "apply": "采纳",
+      "contradict": "互相矛盾"
     },
     "side_a": "A",
     "side_b": "B",
@@ -356,11 +358,11 @@
     "agent": {
       "suggests": "Claude 建议：{{action}}",
       "no_answer": "Claude 没能判断这一项（{{error}}）。",
-      "hint": "Claude 可以查看两个主题在你库里的情况（定义、论文、共同的资产），然后给出建议。建议不会在你确认前生效。",
+      "hint": "Claude 可以对照两个主题或两条论断在你库里的内容（定义、论文、证据），给出建议。这些内容会发送到 Anthropic API。建议不会在你确认前生效。",
       "run": "请 Claude 判断（{{n}}）",
       "running": "Claude 正在判断…",
       "apply": "采纳有把握的建议（{{n}}）",
-      "apply_confirm": "对 {{n}} 个把握度不低于 {{pct}}% 的项目采纳 Claude 的建议？每一条都会成为可在“决策记录”里撤销的决策。",
+      "apply_confirm": "对 {{n}} 个把握度不低于 {{pct}}% 的项目采纳 Claude 的建议？每一条都会成为可在“决策记录”里撤销的决策。合并两条论断不在其中，需要你逐条确认。",
       "applied": "已采纳 {{n}} 条建议，可在“决策记录”里撤销任何一条。",
       "done": "Claude 判断了 {{judged}} 项；还有 {{remaining}} 项待判断。",
       "skipped": "Claude 没有运行：{{reason}}",
@@ -388,7 +390,10 @@
       "confirm": "确认",
       "reject": "隐藏",
       "group": "新上位"
-    }
+    },
+    "known_claim": "库中已有的论断",
+    "inferred": "推断",
+    "limits": "适用范围"
   },
   "cards": {
     "title": "复习",
@@ -446,7 +451,7 @@
     "inbox": "收件箱",
     "offline": "离线（不调用 OpenAlex / NCBI / GitHub）",
     "models": "本地模型",
-    "models_hint": "模型在首次使用时下载，每个都可以单独关闭。切换后需要重新校准阈值。",
+    "models_hint": "这些模型能跨措辞、跨语言找到相关论文和相同的论断。选中后下载一次，之后都在本机运行；下载期间资料库照常可用，模型就绪后会自动重算。",
     "embedder": "向量模型",
     "reranker": "重排模型",
     "nli": "论断关系（NLI）",
@@ -491,7 +496,7 @@
     "infer_on_import": "导入时用模型出题和判断",
     "infer_on_import_hint": "关掉后导入不调用模型：复习题用模板、主题关系问题进审核队列；审核队列里的“请 Claude 判断”和读新论文不受影响。开着时导入先用模板出题，模型出题在后台任务里补上，不拖慢导入。",
     "anthropic_see_panel": "模型和密钥在上面的 Claude API 面板里设置。",
-    "models_not_installed": "此版本只内置轻量模型。bge-m3、重排模型和 NLI 依赖体积很大的 Python 模型包，未随安装包分发。",
+    "models_not_installed": "此安装没有模型运行库，只能用内置模型。源码安装请运行：pip install \"./backend[models]\"",
     "backups": "备份",
     "backups_hint": "每天自动备份一次资料库（离上次超过 20 小时就补做），每日备份保留最近 14 份，手动备份不会被删除。建议把备份文件夹设到另一块硬盘或网盘同步文件夹：备份是关闭状态的完整副本，可以安全同步；资料库目录本身在运行时不要同步。",
     "backups_dir": "备份文件夹",
@@ -518,7 +523,7 @@
     "advanced": "高级设置",
     "advanced_hint": "数据目录、模型、远程快照、复习上限。日常使用不需要动这里。",
     "inference_anthropic": "Anthropic API（Claude）",
-    "anthropic_hint": "判定（主题关系、上下位、复习题文字）每次一条短请求；主题关系、整理主题和主题树由会先查看资料库的 Claude agent 给出建议（审核队列 → 请 Claude 判断）。论文全文只在你把 PDF 拖进首页的\"让 Claude 读新论文\"时才会发出。安全回退已开启：被拒绝的请求会在同一次调用里改由回退模型完成。",
+    "anthropic_hint": "判定（主题关系、上下位、复习题文字）每次一条短请求；主题关系、整理主题和主题树由会先查看资料库的 Claude agent 给出建议（审核队列 → 请 Claude 判断）。判断两条论断时，会发送各自背后几篇论文的证据句和适用范围。论文全文只在你把 PDF 拖进首页的\"让 Claude 读新论文\"时才会发出。安全回退已开启：被拒绝的请求会在同一次调用里改由回退模型完成。",
     "anthropic_model": "模型",
     "anthropic_key": "API 密钥",
     "anthropic_key_save": "保存密钥",
@@ -559,7 +564,16 @@
     "accent_amber": "琥珀",
     "accent_graphite": "石墨",
     "agent_review_limit": "每次“请 Claude 判断”的条数",
-    "agent_review_limit_hint": "审核队列里点一次按钮最多判断这么多条；每条要花几次请求，命中缓存的不计。可以在审核队列旁边直接改。"
+    "agent_review_limit_hint": "审核队列里点一次按钮最多判断这么多条；每条要花几次请求，命中缓存的不计。可以在审核队列旁边直接改。",
+    "embedder_hint": "按含义查找相近的文本。multilingual-e5-small 已能带来大部分提升；bge-m3 更大也更慢。",
+    "reranker_hint": "在检索和查重时重新比较最靠前的候选。旧电脑上会慢一些。",
+    "nli_hint": "判断两条论断是一致还是矛盾。关闭时只比较措辞。",
+    "model_size": "需下载 {{size}}",
+    "model_here": "已下载",
+    "model_downloading": "正在下载 {{model}}：{{done}} / {{total}}",
+    "model_cancel": "停止下载",
+    "model_download_starts": "正在准备下载…",
+    "model_download_failed": "模型没有下载成功，资料库仍在使用原来的模型。再次选择它会从中断处继续。"
   },
   "lang": {
     "short_en": "EN",
@@ -589,15 +603,23 @@
     "openalex_type": "OpenAlex 类型"
   },
   "models": {
-    "unavailable": "设置里选的模型（{{models}}）在这个程序里无法加载，导入和检索会失败。安装版桌面应用只能用内置模型。",
+    "unavailable": "设置里选的模型（{{models}}）在这个程序里无法加载，导入和检索会失败。",
     "use_builtin": "改用内置模型并重算",
     "switched": "已改用内置模型，正在后台重算。",
-    "index_stale": "资料库的向量是用 {{index}} 生成的，当前模型是 {{current}}。重算一次之后检索和导入才能继续。"
+    "index_stale": "资料库的向量是用 {{index}} 生成的，当前模型是 {{current}}。重算一次之后检索和导入才能继续。",
+    "files_missing": "所选模型（{{models}}）的文件不在这台电脑上，导入和检索会失败。",
+    "download": "下载模型",
+    "downloading": "正在下载所选的模型，完成后导入和检索即可恢复。"
   },
   "jobs": {
     "running": "进行中…",
     "rebuild_done": "重算完成：{{entities}} 个实体，用时 {{seconds}} 秒。",
-    "rebuilding_banner": "正在重算资料库。期间可以浏览和检索，但暂时不能修改（导入的文件会在完成后自动处理）。"
+    "rebuilding_banner": "正在重算资料库。期间可以浏览和检索，但暂时不能修改（导入的文件会在完成后自动处理）。",
+    "step": {
+      "vectors": "正在读取文本：{{done}} / {{total}}",
+      "pairs": "正在比较候选：{{done}} / {{total}}",
+      "graph": "正在重建图谱…"
+    }
   },
   "decisions": {
     "title": "决策历史",
@@ -624,7 +646,8 @@
       "edit_text": "修改文字",
       "create_idea": "新建思路",
       "retract": "撤回导出",
-      "reject_entity": "拒绝资产"
+      "reject_entity": "拒绝资产",
+      "contradict": "标为互相矛盾"
     }
   },
   "edit": {

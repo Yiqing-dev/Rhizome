@@ -215,7 +215,7 @@ msgid "api.backup_failed"
 msgstr "Backup failed: {error}"
 
 msgid "ml.unavailable"
-msgstr "The {kind} model {model} chosen in settings cannot be loaded by this program ({module} is not installed). The installed desktop app runs the built-in models only: click \"Use built-in models\" in Settings → Local models and rebuild, or run the pip-installed rhz serve instead."
+msgstr "The {kind} model {model} chosen in settings cannot be loaded by this program ({module} is not installed). Install it with: pip install 'rhizome[models]', or go back to the built-in models in Settings → Local models."
 
 msgid "db.schema_too_new"
 msgstr "This library was last opened by a newer Rhizome ({version}); its schema revision {revision} is unknown to {current}. Install {version} or newer, or restore a backup made with the older version (backups are in {backups}; use rhz restore). The library was not modified."
@@ -383,7 +383,16 @@ msgid "rxf.repair.rxf_version_type"
 msgstr "read a quoted rxf_version as a number"
 
 msgid "ml.files_missing"
-msgstr "The model {model} is not downloaded yet (offline mode, or never fetched). Run: {command}"
+msgstr "The model {model} is not downloaded yet. Download it in Settings → Local models (not in offline mode), or run: {command}"
+
+msgid "ml.no_space"
+msgstr "Not enough disk space to download {model}: {need} MB needed, {free} MB free."
+
+msgid "ml.load_failed"
+msgstr "The model {model} could not be loaded: {error}. Go back to the built-in models in Settings → Local models, or delete its folder and download it again."
+
+msgid "ml.offline"
+msgstr "Offline mode is on, so {model} cannot be downloaded. Turn it off in Settings first."
 
 msgid "ml.download_failed"
 msgstr "Downloading {model} failed: {error}. Behind a proxy set HTTPS_PROXY; in mainland China set HF_ENDPOINT=https://hf-mirror.com and run rhz models download {model} again."
@@ -428,7 +437,7 @@ msgid "settings.secret_store_unavailable"
 msgstr "No credential store on this machine ({error}). Set the environment variable instead."
 
 msgid "cli.agent_skipped"
-msgstr "The topic agent did not run: {reason}"
+msgstr "Claude did not run: {reason}"
 
 msgid "cli.agent_done"
 msgstr "Judged {judged} (from memory {cached}, without an answer {failed}); still unjudged: {remaining}"

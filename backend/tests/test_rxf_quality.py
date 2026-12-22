@@ -90,20 +90,25 @@ def test_topic_aliases_and_acronyms_meet_existing_topics(settings, session):
 
 # ---- M5 -------------------------------------------------------------------------------------
 
-def test_thresholds_follow_the_embedder_unless_set(tmp_path):
+def test_thresholds_follow_the_models_unless_set(tmp_path):
     from rhizome.config import THRESHOLD_PROFILES, Settings, Thresholds
 
     base = Settings(data_dir=tmp_path / "a")
     assert base.thresholds.merge_auto == Thresholds().merge_auto
     bge = Settings(data_dir=tmp_path / "a", embedder="bge-m3")
-    assert bge.thresholds.merge_auto == THRESHOLD_PROFILES["bge-m3"]["merge_auto"]
+    assert bge.thresholds.synthesis_sim == THRESHOLD_PROFILES["bge-m3"]["synthesis_sim"]
+    assert bge.thresholds.merge_auto == Thresholds().merge_auto  # a reranker score: not the embedder's scale
     assert bge.thresholds.topic_promote_works == Thresholds().topic_promote_works  # not in the profile
     mine = Settings(data_dir=tmp_path / "a", embedder="bge-m3", thresholds={"merge_auto": 0.97})
     assert mine.thresholds.merge_auto == 0.97
     assert mine.thresholds.synthesis_sim == THRESHOLD_PROFILES["bge-m3"]["synthesis_sim"]
     back = mine.with_embedder("hashing")
     assert back.thresholds.merge_auto == 0.97 and back.thresholds.synthesis_sim == Thresholds().synthesis_sim
-    assert base.with_embedder("bge-m3").thresholds.recall_min == THRESHOLD_PROFILES["bge-m3"]["recall_min"]
+    rr = Settings(data_dir=tmp_path / "a", reranker="bge-reranker-v2-m3")
+    assert rr.thresholds.merge_auto == THRESHOLD_PROFILES["bge-reranker-v2-m3"]["merge_auto"]
+    both = rr.with_embedder("e5-small").thresholds
+    assert both.recall_min == THRESHOLD_PROFILES["bge-reranker-v2-m3"]["recall_min"]
+    assert both.synthesis_sim == THRESHOLD_PROFILES["e5-small"]["synthesis_sim"]
 
 
 # ---- U4 -------------------------------------------------------------------------------------

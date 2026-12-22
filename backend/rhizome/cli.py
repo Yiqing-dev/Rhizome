@@ -425,7 +425,7 @@ def agent_review(limit: Optional[int] = typer.Option(None, help="Items to judge 
                  force: bool = typer.Option(False, help="Judge again items that already have a verdict"),
                  apply_min: Optional[float] = typer.Option(None, "--apply-min",
                                                            help="Then apply every suggestion at least this confident (e.g. 0.8)")) -> None:
-    """Let the Claude topic agent judge pending topic questions (needs the Anthropic backend)."""
+    """Let Claude judge pending topic and claim questions (needs the Anthropic backend)."""
     _require_writable()
     c = _client()
     job = c.run_job("agent_review", {"force": force, **({"limit": limit} if limit else {})})
@@ -1065,25 +1065,54 @@ def settings_set(key: str, value: str) -> None:
     typer.echo(f"{key} = {parsed!r}")
 
 
-@models_app.command("download")
-def models_download(name: str = typer.Argument(..., help="bge-m3 | bge-reranker-v2-m3 | mdeberta")) -> None:
-    """Download an optional model into the data directory (never bundled with the installer)."""
-    from .ml.hf import MODEL_IDS, ModelFilesMissing, snapshot_path
+@models_app.command("list")
+def models_list() -> None:
+    """The optional models: size, whether they are downloaded, and whether this program can run them."""
+    from .ml.registry import catalogue, configured
 
-    if name not in MODEL_IDS:
-        typer.secho(f"unknown model {name}; one of: {', '.join(MODEL_IDS)}", fg="red", err=True)
+    try:
+        import onnxruntime
+        import tokenizers
+
+        runtime = {"ok": True, "onnxruntime": onnxruntime.__version__, "tokenizers": tokenizers.__version__}
+    except Exception as e:  # noqa: BLE001 - not installed, or its libraries do not load
+        runtime = {"ok": False, "error": f"{type(e).__name__}: {e}"[:300]}
+    rows = catalogue()
+    if _out({"runtime": runtime, "models": rows, "configured": configured()}):
+        return
+    typer.echo(f"onnxruntime {runtime['onnxruntime']}, tokenizers {runtime['tokenizers']}" if runtime["ok"]
+               else _("cli.download_hint"))
+    used = set(configured().values())
+    for r in rows:
+        typer.echo(f"{'*' if r['key'] in used else ' '} {r['key']:<20} {r['kind']:<9} {int(str(r['bytes'])) // 1_000_000:>5} MB"
+                   f"  {'downloaded' if r['downloaded'] else '-'}")
+
+
+@models_app.command("download")
+def models_download(name: str = typer.Argument(..., help="e5-small | bge-m3 | bge-reranker-v2-m3 | mdeberta")) -> None:
+    """Download an optional model into the data directory (never bundled with the installer)."""
+    from .ml.hf import MODELS, ModelFilesMissing, download
+    from .ml.registry import missing_runtime
+
+    if name not in MODELS:
+        typer.secho(f"unknown model {name}; one of: {', '.join(MODELS)}", fg="red", err=True)
         raise typer.Exit(2)
+    shown = -1
+
+    def progress(done: int, total: int) -> None:
+        nonlocal shown
+        if (pct := done * 100 // max(total, 1)) != shown and sys.stderr.isatty():
+            shown = pct
+            typer.echo(f"\r{name}: {pct}% ({done // 1_000_000} / {total // 1_000_000} MB)", nl=done >= total, err=True)
+
     try:
-        import huggingface_hub  # noqa: F401
-    except ImportError:
-        typer.echo(_("cli.download_hint"))
-        raise typer.Exit(1)
-    try:
-        path = snapshot_path(name, get_settings().models_dir, download=True)
+        path = download(name, get_settings().models_dir, progress)
     except ModelFilesMissing as e:
         typer.secho(str(e), fg="red", err=True)
         raise typer.Exit(1)
     typer.echo(path)
+    if missing_runtime():
+        typer.echo(_("cli.download_hint"))
 
 
 if __name__ == "__main__":  # pragma: no cover

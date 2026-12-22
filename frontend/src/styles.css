@@ -573,6 +573,9 @@ main > .stack, main > .page, main > .home { animation: page-in 0.18s ease-out; }
 .side .lbl { font-size: 10px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
 .side .name { font-weight: 700; font-size: 15px; }
 .side ul { padding-left: 1rem; font-size: 0.85rem; color: var(--ink-2); }
+.statement { border-top: 1px solid var(--line); padding-top: 0.4rem; display: flex; flex-direction: column; gap: 0.2rem; }
+.statement .tags { display: flex; flex-wrap: wrap; gap: 0.2rem 0.5rem; align-items: baseline; }
+.statement .tags .pill { margin-left: 0; }
 .actions { display: flex; gap: 0.5rem; flex-wrap: wrap; padding-top: 0.6rem; border-top: 2px solid var(--line-strong); }
 .actions button { padding: 0.5rem 0.9rem; }
 

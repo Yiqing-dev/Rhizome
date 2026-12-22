@@ -1,22 +1,27 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Model selection. A model named in settings.json may not be loadable in this process: the
-installed desktop app has no torch / sentence-transformers, while a pip install sharing the same
-library may have them. That is reported (ModelUnavailable, model_problems) instead of silently
-mixing vectors from two embedders in one index."""
+"""Model selection. A model named in settings.json may not be loadable in this process: a plain pip
+install has no ONNX Runtime, and the files may not be downloaded yet. That is reported
+(ModelUnavailable, model_problems) instead of silently mixing vectors from two embedders in one
+index."""
 
 from __future__ import annotations
 
+import logging
+import threading
 from importlib.util import find_spec
 
 from ..config import Settings, get_settings
 from .base import Embedder, Nli, Reranker
 from .fallback import HashingEmbedder, LexicalReranker
 
+log = logging.getLogger(__name__)
+
 _cache: dict[str, object] = {}
+_load_lock = threading.Lock()  # two requests at start must not both read a gigabyte model
 
 BUILTIN = {"embedder": "hashing", "reranker": "lexical", "nli": "none"}
-# what each optional model needs importable
-NEEDS = {"embedder": "sentence_transformers", "reranker": "sentence_transformers", "nli": "transformers"}
+RUNTIME = ("onnxruntime", "tokenizers")  # what every optional model needs importable
+FILES = "files"  # model_problems()["missing"] when only the download is missing
 
 
 class ModelUnavailable(RuntimeError):
@@ -35,83 +40,116 @@ def _importable(module: str) -> bool:
         return False
 
 
+def missing_runtime() -> str | None:
+    """The first module the optional models need and this process does not have."""
+    return next((m for m in RUNTIME if not _importable(m)), None)
+
+
+def configured(settings: Settings | None = None) -> dict[str, str]:
+    """{kind: model} for the kinds that are not set to the built-in one."""
+    s = settings or get_settings()
+    return {kind: getattr(s, kind) for kind, builtin in BUILTIN.items() if getattr(s, kind) != builtin}
+
+
 def model_problems(settings: Settings | None = None) -> list[dict[str, str]]:
-    """Configured models this process cannot load: [{kind, model, missing}]."""
+    """Configured models this process cannot load: [{kind, model, missing}], missing being a Python
+    module or "files" (not downloaded yet)."""
+    from .hf import is_downloaded
+
     s = settings or get_settings()
     out = []
-    for kind, builtin in BUILTIN.items():
-        model = getattr(s, kind)
-        if model != builtin and not _importable(NEEDS[kind]):
-            out.append({"kind": kind, "model": model, "missing": NEEDS[kind]})
+    for kind, model in configured(s).items():
+        missing = missing_runtime() or (None if is_downloaded(model, s.models_dir) else FILES)
+        if missing:
+            out.append({"kind": kind, "model": model, "missing": missing})
     return out
 
 
+def catalogue(settings: Settings | None = None) -> list[dict[str, object]]:
+    """The optional models, for the settings page: [{key, kind, bytes, downloaded}]."""
+    from .hf import MODELS, is_downloaded
+
+    s = settings or get_settings()
+    return [{"key": k, "kind": m.kind, "bytes": m.size, "downloaded": is_downloaded(k, s.models_dir)}
+            for k, m in MODELS.items()]
+
+
+def ensure_downloaded(settings: Settings | None = None) -> None:
+    """Fetch the files of the configured models (a rebuild starts with this, before any lock)."""
+    from .hf import ModelFilesMissing, download
+
+    s = settings or get_settings()
+    if missing_runtime():
+        return  # loading reports it
+    for model in configured(s).values():
+        try:
+            download(model, s.models_dir)
+        except ModelFilesMissing as e:
+            raise ModelUnavailable(str(e)) from e
+
+
 def _require(kind: str, model: str) -> None:
-    if not _importable(NEEDS[kind]):
+    module = missing_runtime()
+    if module:
         from ..i18n import _
 
-        raise ModelUnavailable(_("ml.unavailable", kind=kind, model=model, module=NEEDS[kind]))
+        raise ModelUnavailable(_("ml.unavailable", kind=kind, model=model, module=module))
 
 
 def embedder_setting_for(index_model: str | None) -> str | None:
     """The ``embedder`` setting that produces vectors named ``index_model`` (None: unknown)."""
     if index_model == "hashing-v1":
         return "hashing"
-    key = (index_model or "").split("@", 1)[0]  # "bge-m3@abc1234": the pinned snapshot's name
-    return key if key in ("bge-m3",) else None
+    from .hf import MODELS
+
+    key = (index_model or "").split("@", 1)[0]  # "bge-m3@abc1234": the pinned commit
+    return key if key in MODELS and MODELS[key].kind == "embedder" else None
+
+
+def pair_model_names(settings: Settings | None = None) -> list[str]:
+    """Names of the configured reranker and contradiction model, without loading them."""
+    from .hf import revision_for, versioned_name
+
+    return [versioned_name(m, revision_for(m)) for kind, m in configured(settings).items() if kind != "embedder"]
 
 
 def reset_models() -> None:
     _cache.clear()
 
 
-def _load(kind: str, factory):
-    """Construct a model; files that are not there (offline, mirror down) surface as the same
-    ModelUnavailable the API maps to a 503 with the message."""
-    from .hf import ModelFilesMissing
+def _get(kind: str, builtin, make: str):
+    """The configured model of ``kind``, constructed once. Files that are not there surface as the
+    same ModelUnavailable the API maps to a 503 with the message."""
+    s = get_settings()
+    model = getattr(s, kind)
+    key = f"{kind}:{model}"
+    with _load_lock:
+        if key not in _cache:
+            if model == BUILTIN[kind]:
+                _cache[key] = builtin()
+            else:
+                _require(kind, model)
+                from . import hf
 
-    try:
-        return factory()
-    except ModelFilesMissing as e:
-        raise ModelUnavailable(str(e)) from e
+                try:
+                    _cache[key] = getattr(hf, make)(model, s.models_dir)
+                except hf.ModelFilesMissing as e:
+                    raise ModelUnavailable(str(e)) from e
+                except Exception as e:  # noqa: BLE001 - a damaged file, too little memory, a missing DLL
+                    from ..i18n import _
+
+                    log.exception("could not load %s", model)
+                    raise ModelUnavailable(_("ml.load_failed", model=model, error=str(e)[:200])) from e
+        return _cache[key]
 
 
 def get_embedder() -> Embedder:
-    s = get_settings()
-    key = f"emb:{s.embedder}"
-    if key not in _cache:
-        if s.embedder == "hashing":
-            _cache[key] = HashingEmbedder()
-        else:
-            _require("embedder", s.embedder)
-            from .hf import SentenceTransformerEmbedder
-
-            _cache[key] = _load("embedder", lambda: SentenceTransformerEmbedder(s.embedder, s.models_dir))
-    return _cache[key]  # type: ignore[return-value]
+    return _get("embedder", HashingEmbedder, "OnnxEmbedder")
 
 
 def get_reranker() -> Reranker:
-    s = get_settings()
-    key = f"rr:{s.reranker}"
-    if key not in _cache:
-        if s.reranker == "lexical":
-            _cache[key] = LexicalReranker()
-        else:
-            _require("reranker", s.reranker)
-            from .hf import CrossEncoderReranker
-
-            _cache[key] = _load("reranker", lambda: CrossEncoderReranker(s.reranker, s.models_dir))
-    return _cache[key]  # type: ignore[return-value]
+    return _get("reranker", LexicalReranker, "OnnxReranker")
 
 
 def get_nli() -> Nli | None:
-    s = get_settings()
-    if s.nli == "none":
-        return None
-    key = f"nli:{s.nli}"
-    if key not in _cache:
-        _require("nli", s.nli)
-        from .hf import TransformersNli
-
-        _cache[key] = _load("nli", lambda: TransformersNli(s.nli, s.models_dir))
-    return _cache[key]  # type: ignore[return-value]
+    return _get("nli", lambda: None, "OnnxNli")

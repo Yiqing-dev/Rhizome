@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""A model named in settings.json that this process cannot load (the installed app has no torch)."""
+"""A model named in settings.json that this process cannot load (no ONNX Runtime, or no files)."""
 
 import json
 
@@ -25,7 +25,7 @@ def test_unloadable_model_is_reported_not_mixed(settings, no_hf):
     from rhizome.config import load_settings, set_settings
 
     set_settings(load_settings(settings.data_dir))
-    assert model_problems() == [{"kind": "embedder", "model": "bge-m3", "missing": "sentence_transformers"}]
+    assert model_problems() == [{"kind": "embedder", "model": "bge-m3", "missing": "onnxruntime"}]
     with pytest.raises(ModelUnavailable):
         get_embedder()
     update_settings({"embedder": None})

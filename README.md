@@ -32,7 +32,10 @@ cloud folder (Settings → Backups, or `rhz settings set backup_dir "D:\\Backups
   CNGB / ArrayExpress / Zenodo accessions are format-checked per database, GEO/SRA and GitHub repos are
   checked against their APIs. IDs that do not exist are not stored.
 - **Canonicalise**: exact alias → vector top-5 → reranker → thresholds (≥0.9 merge, 0.6–0.9 review
-  queue, <0.6 new). Claims use NLI; contradictions always go to the review queue first.
+  queue, <0.6 new; the optional models have their own bars). Claims are compared by a contradiction
+  model in both directions: they merge only when it is sure both ways, and a contradiction or a close
+  call goes to the review queue with each side's papers, evidence and stated limits. Answering "they
+  contradict" there counts for every paper that states either claim, later ones included.
 - **Find**: hybrid search (vectors + FTS5) at asset level; every hit carries its source paper and the
   evidence location. Topic pages split a topic subtree into data / methods / ideas / claims / papers.
 - **Recall**: `relevance × forgetting` — in Claude (`rhz_recall`), on an HPC login node
@@ -65,6 +68,19 @@ The main surface is small on purpose; everything else is one click away.
 On a topic page merge / reject sit under *Manage topic*; on a paper or asset card rename / alias /
 merge sit under *Edit*. Search shows the type chips; organism, modality, year and role are under
 *More filters* and open automatically when a link carries them.
+
+### Optional: better matching with local models
+
+The built-in models compare wording only. Settings → Advanced → *Local models* offers real ones that
+run on this computer through ONNX Runtime (no PyTorch): **multilingual-e5-small** (135 MB, finds
+related papers across wordings and languages; most of the gain), **bge-m3** (2.3 GB, a larger
+alternative), **bge-reranker-v2-m3** (0.6 GB, re-reads the best candidates; a search then takes about
+a second on four cores) and **mDeBERTa-v3-base-xnli** (1.1 GB, tells whether two claims agree or
+contradict). Choosing one downloads it from Hugging Face at a pinned version, checks it, switches over
+and recomputes the library; nothing about your library is sent. From the terminal: `rhz models list`,
+`rhz models download e5-small`, `rhz settings set embedder e5-small`, `rhz rebuild`. The Windows app
+includes the runtime; a source install needs `pip install "./backend[models]"`. Behind a mirror, set
+`HF_ENDPOINT`.
 
 ## Install & run (development)
 
@@ -109,8 +125,8 @@ By default, judgements that need a generative model (is this asset *about* a top
 than B, write a flashcard) go to the review queue, where you or Claude Desktop decide. Settings →
 Advanced → *Generative judgements* can route them to the Anthropic API instead (`pip install
 "./backend[api]"` for a source install; the Windows app includes it). Each judgement is one short
-structured-output request; paper text is never sent for anything else. The key lives in the system
-credential store or `ANTHROPIC_API_KEY`, never in settings.json: paste it in Settings or run
+structured-output request; a paper's full text is sent only when you ask Claude to read a new paper.
+The key lives in the system credential store or `ANTHROPIC_API_KEY`, never in settings.json: paste it in Settings or run
 `rhz settings secret anthropic_api_key`. Any failure sends the item back to the review queue.
 
 With the API selected, topic questions in the review queue (same topic? A part of B?) are judged by
@@ -118,7 +134,10 @@ a Claude agent that first reads the library through three read-only tools: what 
 (definition, aliases, parents and children, tagged papers and assets), what the two share, and
 nearby topics. It suggests one of the item's actions with a confidence and a reason; the Review
 page highlights it, and *Apply confident suggestions* turns every suggestion at 80 % or more into an
-ordinary, undoable decision. It runs after an ingest that raises new topic questions, nightly, from
+ordinary, undoable decision. Questions about two claims (same, contradicting or different?) work the
+same way in one request that quotes both claims and, for up to five papers behind each, the title,
+year, tl;dr, evidence sentence and stated limits; merging two claims is never applied in bulk, you
+confirm each. It runs after an ingest that raises new questions, nightly, from
 *Ask Claude* on the Review page, or `rhz agent-review [--apply-min 0.8]`. Verdicts are remembered, so
 a rebuild never pays for the same question twice.
 

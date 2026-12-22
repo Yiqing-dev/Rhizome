@@ -97,13 +97,15 @@ def test_snapshot_keeps_language_and_warns_on_old_or_foreign_snapshots(snapshot,
     assert sorted(p.name for p in snapshot.parent.iterdir()) == ["rhizome.db"]
 
 
-def test_snapshot_follows_the_index_model(snapshot, settings):
+def test_snapshot_follows_the_index_model(snapshot, settings, monkeypatch):
     from rhizome.client import connect
 
     with sqlite3.connect(snapshot) as c:
         c.execute("update kv set v = ? where k = 'embedding_model'", (json.dumps({"model": "bge-m3"}),))
+    from rhizome.ml import registry
     from rhizome.services.snapshot import snapshot_warnings
 
+    monkeypatch.setattr(registry, "_importable", lambda m: False)  # a cluster without rhizome[models]
     warned = snapshot_warnings(snapshot, settings)
     assert any("bge-m3" in w for w in warned)
     from rhizome.config import get_settings

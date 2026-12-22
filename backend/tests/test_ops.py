@@ -12,13 +12,14 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def test_versioned_model_names_map_back_to_settings(tmp_path):
+def test_versioned_model_names_map_back_to_settings():
     from rhizome.ml.hf import versioned_name
     from rhizome.ml.registry import embedder_setting_for
 
-    snap = tmp_path / "models--BAAI--bge-m3" / "snapshots" / "abcdef0123456789"
-    assert versioned_name("bge-m3", snap) == "bge-m3@abcdef0"
-    assert versioned_name("bge-m3", tmp_path / "local") == "bge-m3@local"
+    assert versioned_name("bge-m3", "abcdef0123456789") == "bge-m3@abcdef0"
+    assert versioned_name("bge-m3", "local") == "bge-m3@local"
+    assert embedder_setting_for("e5-small@abcdef0") == "e5-small"
+    assert embedder_setting_for("mdeberta@abcdef0") is None  # not an embedder
     assert embedder_setting_for("bge-m3@abcdef0") == "bge-m3" and embedder_setting_for("hashing-v1") == "hashing"
     assert embedder_setting_for("something-else@1") is None
 

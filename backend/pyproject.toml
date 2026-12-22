@@ -33,8 +33,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Local judgement models (downloaded on demand, never bundled).
-models = ["sentence-transformers>=3.2", "transformers>=4.44", "torch>=2.2", "huggingface_hub>=0.25"]
+# Runs the local judgement models (their files are downloaded on demand, never bundled); MIT, Apache-2.0.
+# tokenizers 1.0 has another API and no Python 3.10 build.
+models = ["onnxruntime>=1.18,<2", "tokenizers>=0.19,<1"]
 llm = ["llama-cpp-python>=0.2.80"]
 graph = ["graspologic>=3.4"]
 # psycopg is LGPL-3.0 (compatible with Apache-2.0 distribution as a dynamically used library).
@@ -43,7 +44,8 @@ keyring = ["keyring>=24"]
 # The Anthropic API as an optional generative backend (MIT); the key lives in the credential store.
 api = ["anthropic>=1.0,<2", "keyring>=24"]
 # ruff is pinned: a new release adds rules, and lint must not turn red without a code change.
-dev = ["pytest>=8", "pip-licenses>=4.4", "ruff==0.15.20", "mypy>=1.10"]
+# onnx builds the tiny models the tests run.
+dev = ["pytest>=8", "onnx>=1.16", "pip-licenses>=4.4", "ruff==0.15.20", "mypy>=1.10"]
 
 [project.scripts]
 rhz = "rhizome.cli:run"

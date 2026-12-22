@@ -3,8 +3,8 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, errorText, ApiError } from "../api";
 import { Loading } from "../components/common";
-import { SettingsIcon } from "../components/icons";
-import { useJob, useLoad } from "../hooks";
+import { ModelSettings } from "../components/ModelSettings";
+import { useLoad } from "../hooks";
 import { backendLang, fmtDate, setLanguage } from "../i18n";
 import { ACCENTS, THEMES, applyAppearance, currentAccent, currentTheme, type Theme } from "../theme";
 
@@ -21,7 +21,6 @@ export default function SettingsPage() {
   const [backupDirEdit, setBackupDir] = useState<string | null>(null);
   const [backupMsg, setBackupMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [copied, setCopied] = useState(false);
-  const rebuild = useJob("rebuild");
   const [apiKey, setApiKey] = useState("");
   const [keyMsg, setKeyMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const keySource = sys.data?.secrets?.anthropic_api_key ?? null;
@@ -347,44 +346,7 @@ export default function SettingsPage() {
               {s.backup_dir && <button className="ghost" onClick={() => { setBackupDir(""); patchChecked({ backup_dir: null }); }}>{t("settings.move_default")}</button>}
             </div>
           </section>
-          <section className="panel">
-            <h2><SettingsIcon />{t("settings.models")}</h2>
-            <p className="hint">{t("settings.models_hint")}</p>
-            {si && !si.models_available && <div className="notice warn">{t("settings.models_not_installed")}</div>}
-            <div className="form-grid">
-              <label>{t("settings.embedder")}
-                <select value={s.embedder} onChange={(e) => patch({ embedder: e.target.value })}>
-                  <option value="hashing">{t("settings.builtin")}</option><option value="bge-m3" disabled={si ? !si.models_available : false}>bge-m3</option>
-                </select>
-                {s.embedder === "hashing" && <span className="hint">{t("settings.lexical_only")}</span>}</label>
-              <label>{t("settings.reranker")}
-                <select value={s.reranker} onChange={(e) => patch({ reranker: e.target.value })}>
-                  <option value="lexical">{t("settings.builtin")}</option><option value="bge-reranker-v2-m3" disabled={si ? !si.models_available : false}>bge-reranker-v2-m3</option>
-                </select></label>
-              <label>{t("settings.nli")}
-                <select value={s.nli} onChange={(e) => patch({ nli: e.target.value })}>
-                  <option value="none">{t("settings.off")}</option><option value="mdeberta" disabled={si ? !si.models_available : false}>mDeBERTa-v3-base-xnli</option>
-                </select></label>
-              <label>{t("settings.inference")}
-                <select value={s.inference_backend} onChange={(e) => patch({ inference_backend: e.target.value })}>
-                  <option value="queue">{t("settings.inference_queue")}</option>
-                  <option value="local" disabled={si ? !si.local_llm_available : false}>{t("settings.inference_local")}</option>
-                  <option value="anthropic" disabled={si ? !si.anthropic_available : false}>{t("settings.inference_anthropic")}</option>
-                </select></label>
-            </div>
-            {s.inference_backend === "anthropic" && <p className="hint">{t("settings.anthropic_see_panel")}</p>}
-            <div className="row wrap">
-              <button onClick={rebuild.start} disabled={rebuild.running}>{rebuild.running ? t("jobs.running") : t("settings.rebuild")}</button>
-              <span className="hint">{t("settings.rebuild_hint")}</span>
-            </div>
-            {rebuild.job?.status === "done" && (
-              <div className="notice ok">
-                {t("jobs.rebuild_done", { entities: rebuild.job.result?.entities ?? 0, seconds: rebuild.job.result?.seconds ?? 0 })}
-                {(rebuild.job.result?.warnings ?? []).map((w: string) => <div key={w} className="small">{w}</div>)}
-              </div>
-            )}
-            {rebuild.job?.status === "failed" && <div className="notice error"><pre>{rebuild.job.error}</pre></div>}
-          </section>
+          <ModelSettings s={s} si={si} patch={patch} reload={() => { st.reload(); sys.reload(); }} />
           <section className="panel">
             <h2>{t("settings.review")}</h2>
             <div className="form-grid">
