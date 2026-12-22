@@ -73,7 +73,8 @@ def test_mcp_tools_local(settings):
     assert json.loads(m.rhz_search("RootNet", types="method"))[0]["name"] == "RootNet"
     card = json.loads(m.rhz_get("dataset:GSE999001"))
     assert card["external_id"] == "GSE999001"
-    assert isinstance(json.loads(m.rhz_recall("accessibility priors for sparse data")), list)
+    found = json.loads(m.rhz_recall("accessibility priors for sparse data"))
+    assert found["results"][0]["matches"][0]["question"] == found["questions"][0]["text"]
     q = json.loads(m.rhz_queue())
     assert "items" in q
     assert "pairs" in json.loads(m.rhz_digest())

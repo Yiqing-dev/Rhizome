@@ -87,8 +87,18 @@ export interface Source { work_id: number; title: string; year: number | null; e
 export interface Hit {
   id: number; key: string; type: EntityType; name: string; status: string; external_id: string | null;
   score: number | null; origin?: string | null; sources: Source[]; relevance?: number | null;
-  forgetting?: number | null; seen_days?: number | null;  // recall only
 }
+/** What the library holds against a claim: an opposing claim, or (id null) papers without one. */
+export interface RecallConflict {
+  id: number | null; key: string | null; name: string | null; status: "confirmed" | "unreviewed";
+  papers: Source[]; papers_total: number; in_results: boolean;
+}
+export interface RecallHit extends Hit {
+  good: boolean; forgetting: number; seen_days: number; sources_total: number; conflicts: RecallConflict[];
+  /** The questions it answers, best first; no shared words means only the meaning is close. */
+  matches: { question: string; n: number; relevance: number; shared: string[]; alias: string | null }[];
+}
+export interface RecallPlan { questions: { text: string; results: number }[]; results: RecallHit[]; read: number }
 /** A paper on the Home page's "recently captured" list. */
 export interface RecentWork {
   id: number; key: string; name: string; created_at: string | null; depth: "light" | "deep" | null;
@@ -263,7 +273,7 @@ export const api = {
   importResume: (batch: string) => req<ImportProgress>("POST", `/import/${batch}/resume`),
   importDismiss: (batch: string) => req<{ dismissed: boolean }>("DELETE", `/import/${batch}`),
   inboxRetry: (name: string, repair: boolean) => req<any>("POST", `/inbox/failed/${encodeURIComponent(name)}`, { repair }),
-  recall: (text: string) => req<{ results: Hit[] }>("POST", "/recall", { text }),
+  recall: (text: string) => req<RecallPlan>("POST", "/recall", { text }),
   cardsDue: () => req<{ cards: DueCard[] }>("GET", "/cards/due"),
   grade: (id: string, rating: number) => req<{ interval_days: number; due: string }>("POST", `/cards/${id}/grade`, { rating }),
   suspendCard: (id: string, entity = false) => req<{ suspended: boolean; cards: number }>("POST", `/cards/${id}/suspend`, { suspended: true, entity }),

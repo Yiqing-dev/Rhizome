@@ -172,7 +172,7 @@ def apply_filters(s: Session, ids: list[int], f: Filters) -> list[int]:
 
 
 def search(s: Session, q: str, f: Filters | None = None, limit: int = 20, offset: int = 0,
-           rerank: bool = True) -> list[dict[str, Any]]:
+           rerank: bool = True, rerank_top: int = RERANK_TOP) -> list[dict[str, Any]]:
     f = f or Filters()
     q = q.strip()
     if not q:
@@ -186,13 +186,13 @@ def search(s: Session, q: str, f: Filters | None = None, limit: int = 20, offset
             fused[i] = fused.get(i, 0.0) + 1.0 / (RRF_K + r + 1)
     order = sorted(fused, key=lambda i: -fused[i])
     order = apply_filters(s, order, f)
-    ents = {e.id: e for e in s.execute(select(Entity).where(Entity.id.in_(order[:max(RERANK_TOP, offset + limit)])))
+    ents = {e.id: e for e in s.execute(select(Entity).where(Entity.id.in_(order[:max(rerank_top, offset + limit)])))
             .scalars()}
     head = [i for i in order if i in ents]
     scores = {i: fused[i] for i in order}
     relevance: dict[int, float] = {}
     if rerank and head:
-        top = head[:RERANK_TOP]
+        top = head[:rerank_top]
         # aliases count: people search by other names (a Chinese name, an abbreviation)
         aliases: dict[int, list[str]] = {}
         for eid, alias in s.execute(select(EntityAlias.entity_id, EntityAlias.alias)
@@ -203,7 +203,7 @@ def search(s: Session, q: str, f: Filters | None = None, limit: int = 20, offset
         for i, sc in zip(top, rr):
             relevance[i] = sc
             scores[i] = 1.0 + sc  # reranked results always above the un-reranked tail
-        head = sorted(top, key=lambda i: -scores[i]) + head[RERANK_TOP:]
+        head = sorted(top, key=lambda i: -scores[i]) + head[rerank_top:]
     page = head[offset:offset + limit]
     src = source_works(s, page)
     return [dict(summarize(ents[i], scores[i], src.get(i, [])), relevance=round(relevance[i], 4) if i in relevance else None)

@@ -119,8 +119,8 @@
     "step2": "把 YAML 存进收件箱目录或拖到这里。校验失败的文件会带一份报告，贴回聊天即可修正。",
     "step3_t": "再次找回",
     "step3": "按资产检索、打开主题页，让主动召回把忘掉的东西带回来。",
-    "recall_hint": "粘贴你正在做的事，Rhizome 按“相关度 × 距上次查看的时长”排出你自己的资产。",
-    "recall_empty_hint": "没有超过相关度阈值的结果，试试更具体的描述。",
+    "recall_hint": "粘贴你正在做的事。里面的每个问题会分别查找，按“相关度 × 距上次查看的时长”排序。",
+    "recall_empty_hint": "库里没有相近的内容，试着写出具体的数据、方法或问题。",
     "open_inbox": "打开收件箱目录",
     "infer_on_import": "导入时用模型出题和判断",
     "infer_hint": "关掉后导入完全不调用 Anthropic API 或本地模型：复习题用模板，主题关系问题进审核队列，快很多、不花 token。开着时导入也先用模板出题，模型出题由后台任务随后补上。",
@@ -772,5 +772,30 @@
     "they_state": "它们的说法是：",
     "direct": "直接反驳",
     "tally": "支持 {{for}} · 反驳 {{against}}"
+  },
+  "recall": {
+    "shared": "共同的词：",
+    "meaning": "意思相近，没有相同的词",
+    "alias": "别名：{{name}}",
+    "also": "也对应：",
+    "more_papers": "另有 {{n}} 篇",
+    "elsewhere": "最相关的结果已列在别的问题下。",
+    "nothing_on": "库里没有找到",
+    "against": "与之矛盾：",
+    "maybe_against": "可能矛盾（未审核）：",
+    "against_papers": "有论文提出反驳：",
+    "review": "去审核",
+    "role": {
+      "proposes": "提出于",
+      "uses": "用于",
+      "produces": "产出于",
+      "evaluates": "评测于",
+      "supports": "支持它的论文：",
+      "contradicts": "反驳它的论文："
+    },
+    "title": "召回结果",
+    "good": "匹配度高",
+    "legend": "没有标“匹配度高”的，只是可能相关。",
+    "close": "关闭"
   }
 }

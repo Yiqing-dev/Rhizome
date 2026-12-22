@@ -18,10 +18,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
-from ..db.models import AccessLog, Edge, Entity, utcnow
+from ..db.models import AccessLog, Edge, Entity, EntityAlias, ReviewItem, utcnow
 from ..ml import get_reranker
 from ..pipeline.graph import Graph, embed_texts, entity_text, knn
-from .search import Filters, search, source_works
+from .questions import MAX_CHARS, shared_terms, split_questions
+from .search import RERANK_TOP, Filters, search, source_works
 
 ASSET_TYPES = ("dataset", "method", "idea", "claim")
 TAU_DAYS = 30.0
@@ -136,6 +137,113 @@ def recall(s: Session, context: str, limit: int | None = None, types: tuple[str,
         out.append(h)
     out.sort(key=lambda h: -h["score"])
     return out[:limit]
+
+
+PAIRS = 96  # question x asset pairs read by the reranker: about what one long text costs
+MIN_CANDIDATES = 8
+PER_QUESTION = 3
+MAX_RESULTS = 20
+MAX_SOURCES = 5
+MAX_UNREVIEWED = 2  # per claim: the model's guesses must not outnumber what you decided
+
+
+def recall_plan(s: Session, context: str, limit: int | None = None) -> dict[str, Any]:
+    """Recall for a pasted plan, paragraph or script: every question in it is searched on its own.
+
+    ``questions`` are the parts that were searched, each with its number of results. Every result says
+    which of them it answers and why (``matches``: the words in common, or none when only the meaning
+    is close), and what in the library speaks against it (``conflicts``)."""
+    questions = split_questions(context or "")
+    out: dict[str, Any] = {"questions": [], "results": [], "read": min(len(context or ""), MAX_CHARS)}
+    if not questions:
+        return out
+    th = get_settings().thresholds
+    total = max(1, limit) if limit else min(MAX_RESULTS, max(th.recall_limit, 2 * len(questions)))
+    each = max(MIN_CANDIDATES, min(RERANK_TOP, PAIRS // len(questions)))
+    embed_texts(s, questions, persist=False)  # in one batch; search finds them remembered
+    f = Filters(types=ASSET_TYPES + ("work", "topic"), include_candidates=False)
+    found: dict[int, dict[str, Any]] = {}
+    relevance: list[dict[int, float]] = []  # per question
+    for q in questions:
+        hits = {h["id"]: h for h in search(s, q, f, limit=each, rerank_top=each) if (h.get("relevance") or 0.0) >= th.recall_min}
+        relevance.append({i: h["relevance"] for i, h in hits.items()})
+        found.update(hits)
+    ents = {e.id: e for e in s.execute(select(Entity).where(Entity.id.in_(found))).scalars()}
+    days = days_since_seen(s, list(ents.values()))
+
+    def score(i: int, rel: float) -> float:
+        own = 2.0 if found[i].get("origin") == "user" else 1.0  # your own ideas come first
+        return rel * (1.0 - 0.5 * math.exp(-days.get(i, 0.0) / TAU_DAYS)) * own
+
+    # the best result of every question, then the second best of every question, ...
+    ranked = [sorted(r, key=lambda i: (-score(i, r[i]), i)) for r in relevance]
+    keep: list[int] = []
+    for nth in range(total if len(questions) == 1 else PER_QUESTION):
+        row = {r[nth]: score(r[nth], rel[r[nth]]) for r, rel in zip(ranked, relevance) if nth < len(r)}
+        keep += [i for i in sorted(row, key=lambda i: (-row[i], i)) if i not in keep]
+    keep = keep[:total]
+
+    aliases: dict[int, list[str]] = defaultdict(list)
+    for i, alias in s.execute(select(EntityAlias.entity_id, EntityAlias.alias).where(EntityAlias.entity_id.in_(keep))).all():
+        aliases[i].append(alias)
+    against = _conflicts(s, [ents[i] for i in keep if ents[i].type == "claim"])
+    for i in keep:
+        best = max(r.get(i, 0.0) for r in relevance)
+        matches = []
+        for n, r in enumerate(relevance):
+            if i in r:
+                shared = shared_terms(questions[n], entity_text(ents[i]) + "\n" + "\n".join(aliases[i]))
+                # found under another name: say which
+                other = None if not shared or shared_terms(questions[n], entity_text(ents[i])) else next(
+                    (a for a in aliases[i] if shared_terms(questions[n], a)), None)
+                matches.append({"question": questions[n], "n": n, "relevance": round(r[i], 4), "shared": shared, "alias": other})
+        matches.sort(key=lambda m: (-m["relevance"], m["n"]))
+        sources = sorted(found[i]["sources"], key=lambda w: -(w["year"] or 0))
+        out["results"].append(dict(
+            found[i], relevance=round(best, 4), good=best >= th.recall_good, score=round(score(i, best), 4),
+            forgetting=round(1.0 - math.exp(-days.get(i, 0.0) / TAU_DAYS), 4), seen_days=round(days.get(i, 0.0)),
+            matches=matches[:PER_QUESTION], sources=sources[:MAX_SOURCES], sources_total=len({w["work_id"] for w in sources}),
+            conflicts=[dict(c, in_results=c["id"] in keep) for c in against.get(i, [])]))
+    out["results"].sort(key=lambda h: -h["score"])
+    out["questions"] = [{"text": q, "results": sum(i in r for i in keep)} for q, r in zip(questions, relevance)]
+    return out
+
+
+def _conflicts(s: Session, claims: list[Entity]) -> dict[int, list[dict[str, Any]]]:
+    """What the library holds against these claims: claims you said contradict them, claims waiting in
+    the review queue as a possible contradiction (``unreviewed``), and papers that argue against a
+    claim without stating an opposing one (no ``id``)."""
+    if not claims:
+        return {}
+    from .views import opposing_claims
+
+    g = Graph(s)
+    mine = {c.id for c in claims}
+    pairs = [(a, b, "confirmed") for a, found in opposing_claims(s, claims).items() for b in found]
+    guesses: dict[int, int] = defaultdict(int)
+    for (p,) in s.execute(select(ReviewItem.payload).where(ReviewItem.kind == "contradiction", ReviewItem.status == "pending")
+                          .order_by(ReviewItem.score.desc(), ReviewItem.id)):
+        ends = [g.by_key(g.resolve_key(p[k])) if p.get(k) else None for k in ("claim", "new_claim")]
+        if None in ends or ends[0].id == ends[1].id or "rejected" in (ends[0].status, ends[1].status):
+            continue
+        for a, b in (ends, ends[::-1]):
+            if a.id in mine and guesses[a.id] < MAX_UNREVIEWED and not any(x == a.id and y.id == b.id for x, y, _ in pairs):
+                guesses[a.id] += 1
+                pairs.append((a.id, b, "unreviewed"))
+    papers = source_works(s, mine | {b.id for _, b, _ in pairs})
+
+    def side(claim_id: int, stance: str) -> dict[str, Any]:
+        rows = sorted((w for w in papers[claim_id] if w["edge"] == stance), key=lambda w: -(w["year"] or 0))
+        return {"papers": rows[:3], "papers_total": len(rows)}
+
+    out: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    for a, b, status in pairs:
+        out[a].append({"id": b.id, "key": b.key, "name": b.canonical_name, "status": status, **side(b.id, "supports")})
+    for i in mine:
+        direct = side(i, "contradicts")
+        if direct["papers"] and not any(c["status"] == "confirmed" for c in out[i]):
+            out[i].append({"id": None, "key": None, "name": None, "status": "confirmed", **direct})
+    return out
 
 
 # ---- recall for code files (HPC) ----------------------------------------------------

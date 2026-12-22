@@ -27,7 +27,8 @@ log = logging.getLogger(__name__)
 
 INSTRUCTIONS = """Rhizome is the user's personal literature asset graph (papers split into datasets, methods,
 ideas and claims). Use rhz_recall before discussing an analysis plan or when the user pastes a draft
-paragraph; prefer citing returned assets with their source paper and evidence location.
+paragraph; prefer citing returned assets with their source paper and evidence location, and when a
+result has `conflicts`, give both sides.
 After discussing a paper, when the user says "save to Rhizome" / "存入 Rhizome", produce an RXF v1
 YAML document following the Project instructions (if this conversation has none, call rhz_rxf_guide
 first: it returns the RXF skeleton, the rules and the user's topic vocabulary) and call rhz_ingest. If validation fails, fix the
@@ -133,10 +134,15 @@ def rhz_rxf_guide(lang: str | None = None) -> str:
 
 
 @mcp.tool(annotations=READ)
-def rhz_recall(context: str, limit: int = 5) -> str:
+def rhz_recall(context: str, limit: int | None = None) -> str:
     """Find assets the user has read but may have forgotten that are relevant to `context`
-    (an analysis plan, a code snippet, a draft paragraph). Ranked by relevance x forgetting."""
-    return _j(_call(lambda c: c.recall(context, limit)))
+    (an analysis plan, a code snippet, a draft paragraph). Pass the whole text: every question in it
+    is searched on its own (`questions`, with how many results each has; 0 = nothing in the library).
+    Results are ranked by relevance x forgetting. `matches` says which question a result answers and
+    the words they share (none: close in meaning only); `good` false = only a possible match.
+    `conflicts` lists what the library holds against a claim: always tell the user both sides, and
+    say when a conflict is `unreviewed` (found by a model, not confirmed by the user)."""
+    return _j(_call(lambda c: c.recall_plan(context, limit)))
 
 
 @mcp.tool(annotations=READ)

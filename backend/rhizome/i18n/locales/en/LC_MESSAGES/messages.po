@@ -121,6 +121,15 @@ msgstr "Suspected hallucinated IDs (not stored): {ids}"
 msgid "cli.related"
 msgstr "Related papers you have read:"
 
+msgid "cli.recall_above"
+msgstr "its best results are listed under another question"
+
+msgid "cli.recall_conflict"
+msgstr "contradicted by: {what} ({n} papers)"
+
+msgid "cli.recall_unreviewed"
+msgstr "may contradict, not reviewed: {what} ({n} papers)"
+
 msgid "cli.no_results"
 msgstr "No results."
 

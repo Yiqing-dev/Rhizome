@@ -672,16 +672,16 @@ def create_app(settings: Settings | None = None, read_only: bool = False, start_
     # ---- recall / digest / data ----
     @app.post("/recall", dependencies=A)
     def recall(body: RecallBody, s: Session = Depends(db)) -> dict[str, Any]:
-        from ..services.recall import recall as do_recall
+        from ..services.recall import recall_plan
 
-        return {"results": do_recall(s, body.text, body.limit)}
+        return recall_plan(s, body.text, body.limit)
 
     @app.post("/recall/code", dependencies=A)
     def recall_code(body: RecallBody, s: Session = Depends(db)) -> dict[str, Any]:
-        from ..services.recall import context_from_code, recall as do_recall
+        from ..services.recall import context_from_code, recall_plan
 
         ctx = context_from_code(body.text)
-        return {"context": ctx, "results": do_recall(s, ctx, body.limit)}
+        return {"context": ctx, **recall_plan(s, ctx, body.limit)}
 
     @app.get("/digest", dependencies=A)
     def digest(days: int = 7, s: Session = Depends(db)) -> dict[str, Any]:

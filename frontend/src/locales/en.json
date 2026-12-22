@@ -119,8 +119,8 @@
     "step2": "Save the YAML into the inbox folder or drop it here. Invalid files come back with a report to paste into the chat.",
     "step3_t": "Find it again",
     "step3": "Search by asset, open topic pages, and let recall surface what you forgot.",
-    "recall_hint": "Paste what you are working on; Rhizome ranks your own assets by relevance × how long since you last saw them.",
-    "recall_empty_hint": "Nothing above the relevance threshold. Try a more specific description.",
+    "recall_hint": "Paste what you are working on. Each question in it is looked up on its own, ranked by relevance × how long since you last saw it.",
+    "recall_empty_hint": "Nothing in your library is close to this. Try naming the data, method or question.",
     "open_inbox": "Open inbox folder",
     "infer_on_import": "Use the model while importing",
     "infer_hint": "Off, imports never call the Anthropic API or the local model: review questions come from templates and topic questions go to the review queue. Much faster, no tokens. On, imports still start with template questions; a background job asks the model afterwards.",
@@ -772,5 +772,30 @@
     "they_state": "They say instead:",
     "direct": "Argue against it directly",
     "tally": "{{for}} for · {{against}} against"
+  },
+  "recall": {
+    "shared": "In common:",
+    "meaning": "Close in meaning, no words in common",
+    "alias": "also called {{name}}",
+    "also": "Also for:",
+    "more_papers": "{{n}} more",
+    "elsewhere": "Its best results are listed under another question.",
+    "nothing_on": "Nothing in your library on",
+    "against": "Contradicted by:",
+    "maybe_against": "May contradict (not reviewed):",
+    "against_papers": "Argued against in:",
+    "review": "review",
+    "role": {
+      "proposes": "Proposed in",
+      "uses": "Used in",
+      "produces": "Produced by",
+      "evaluates": "Evaluated in",
+      "supports": "Supported by",
+      "contradicts": "Contradicted by"
+    },
+    "title": "Recall results",
+    "good": "good match",
+    "legend": "Without “good match”, a result is only possibly related.",
+    "close": "Close"
   }
 }

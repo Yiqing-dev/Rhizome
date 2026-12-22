@@ -184,8 +184,9 @@ class Thresholds(BaseModel):
     retro_auto_conf: float = 0.8
     retro_queue_max: int = 30  # review items per retro-tagging run without a local judge
     topic_promote_works: int = 3
-    recall_min: float = 0.25
-    recall_limit: int = 5
+    recall_min: float = 0.25  # per question of the pasted text
+    recall_good: float = 0.5  # >= : a good match; below: a possible one
+    recall_limit: int = 5  # results for a text with one question; a longer plan gets two per question
     synthesis_sim: float = 0.55
     topic_relation_min: float = 0.35  # reranker score from which a new topic's neighbour is worth a breadth question
     code_sim_min: float = 0.2  # recall from code: vector similarity below which a snippet is ignored
@@ -207,7 +208,9 @@ class Thresholds(BaseModel):
 THRESHOLD_PROFILES: dict[str, dict[str, float]] = {
     "bge-m3": {"synthesis_sim": 0.62, "code_sim_min": 0.3},
     "e5-small": {"synthesis_sim": 0.88, "code_sim_min": 0.78},  # its cosines sit between 0.75 and 1
-    "bge-reranker-v2-m3": {"merge_auto": 0.92, "merge_review": 0.45, "recall_min": 0.35, "retro_rerank_min": 0.35,
+    # recall_min on 56 SciFact questions over 2,000 papers: 0.05 finds 40 of them with 2.4 results each,
+    # 0.35 found 24; from 0.5 on, three in four results are papers the question was written from
+    "bge-reranker-v2-m3": {"merge_auto": 0.92, "merge_review": 0.45, "recall_min": 0.05, "retro_rerank_min": 0.35,
                            "topic_relation_min": 0.15, "code_rel_min": 0.35, "claim_related": 0.001},
 }
 

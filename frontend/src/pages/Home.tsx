@@ -4,10 +4,11 @@
 // by side. Everything is real data from /stats, /search and /recall.
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { api, ApiError, errorText, type Hit, type RecentWork } from "../api";
-import { EmptyState, entityHref, Loading } from "../components/common";
+import { api, ApiError, errorText, type Hit, type RecallPlan, type RecentWork } from "../api";
+import { entityHref, Loading } from "../components/common";
 import { ArrowIcon, FolderIcon, SearchIcon, SparkIcon, UploadIcon } from "../components/icons";
 import ReadPanel from "../components/ReadPanel";
+import RecallResults from "../components/Recall";
 import { useLoad, useRefreshOnFocus } from "../hooks";
 import { fmtDate, fmtNum, parseUtc } from "../i18n";
 import { go, href } from "../router";
@@ -15,7 +16,7 @@ import { start as startImport, useImport } from "../importStore";
 
 const TILE_TYPES = ["work", "dataset", "method", "idea", "claim", "topic"] as const;
 const COUNT_TYPES = ["dataset", "method", "idea", "claim"] as const;
-const RECALL_MAX = 4000; // the server reads this much of the context
+const RECALL_MAX = 8000; // the server reads this much of the context
 const LIVE_RESULTS = 6;
 const LIVE_DEBOUNCE_MS = 180;
 
@@ -30,14 +31,6 @@ function fmtWhen(iso: string | null, lng: string, t: (k: string, o?: Record<stri
   if (days === 1) return t("home.when_yesterday");
   if (days < 7) return new Intl.DateTimeFormat(lng, { weekday: "short", day: "numeric", month: "short" }).format(d);
   return fmtDate(iso, lng);
-}
-
-function fmtSeen(days: number | null | undefined, t: (k: string, o?: Record<string, unknown>) => string): string {
-  if (days === null || days === undefined) return "";
-  if (days < 1) return t("home.seen_today");
-  if (days < 2) return t("home.seen_yesterday");
-  if (days < 30) return t("home.seen_days", { n: Math.round(days) });
-  return t("home.seen_months", { n: Math.max(1, Math.round(days / 30)) });
 }
 
 /** The search box with a live dropdown: the first results as you type, Enter for the full page. */
@@ -127,7 +120,7 @@ export default function Home() {
 
   // recall
   const [ctx, setCtx] = useState("");
-  const [recalled, setRecalled] = useState<Hit[] | null>(null);
+  const [recalled, setRecalled] = useState<RecallPlan | null>(null);
   const [recalling, setRecalling] = useState(false);
   const [recallErr, setRecallErr] = useState<string | null>(null);
   async function doRecall() {
@@ -135,7 +128,7 @@ export default function Home() {
     setRecalling(true);
     setRecallErr(null);
     try {
-      setRecalled((await api.recall(ctx)).results);
+      setRecalled(await api.recall(ctx));
     } catch (e) {
       setRecallErr(errorText(e, t));
     } finally {
@@ -332,30 +325,9 @@ export default function Home() {
             </span>
           </div>
           {recallErr && <div className="notice error">{recallErr}</div>}
-          {recalled && (recalled.length
-            ? (
-              <div className="recalls">
-                {recalled.map((h) => {
-                  const rel = h.relevance ?? h.score ?? 0;
-                  return (
-                    <a key={h.id} href={entityHref(h)}>
-                      <span className="top">
-                        <span className="label">{t(`type.${h.type}`)}</span>
-                        <span className="name">{h.name}{h.origin === "user" ? <> <span className="pill user">{t("origin.user")}</span></> : null}</span>
-                      </span>
-                      <span className="bottom">
-                        <span className="bar"><i style={{ width: `${Math.round(Math.max(0, Math.min(1, rel)) * 100)}%` }} /></span>
-                        <span className="rel">{rel.toFixed(2)}</span>
-                        <span>{fmtSeen(h.seen_days, t)}</span>
-                      </span>
-                    </a>
-                  );
-                })}
-              </div>
-            )
-            : <EmptyState title={t("common.no_results")} hint={t("home.recall_empty_hint")} />)}
         </section>
       </div>
+      {recalled && <RecallResults plan={recalled} onClose={() => setRecalled(null)} />}
     </div>
   );
 }

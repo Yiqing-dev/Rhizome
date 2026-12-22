@@ -40,8 +40,10 @@ cloud folder (Settings → Backups, or `rhz settings set backup_dir "D:\\Backups
   evidence location. Topic pages split a topic subtree into data / methods / ideas / claims / papers, and tell the papers
   *about* a topic from those it only *applies* to. They also show papers per year, which methods and data
   occur in the same papers, and where papers disagree. A claim shows the papers for and against it side by side.
-- **Recall**: `relevance × forgetting` — in Claude (`rhz_recall`), on an HPC login node
-  (`rhz recall --from-file analysis.py` against a read-only snapshot), and automatically on ingest.
+- **Recall**: paste a plan and every question in it is looked up on its own. Each result says why it is there,
+  and a claim comes with whatever your library holds against it. Ranked by `relevance × forgetting` — in Claude
+  (`rhz_recall`), on an HPC login node (`rhz recall --from-file analysis.py` against a read-only snapshot), and
+  automatically on ingest.
 - **Internalise**: weekly synthesis of close-but-unlinked asset pairs across communities, a contested
   claims list, and FSRS spaced repetition with daily caps.
 
@@ -63,7 +65,7 @@ The main surface is small on purpose; everything else is one click away.
 | **Home** | search box, asset counts, a one-line to-do (cards due, items in the review queue), the *Add a paper* drop zone; *Recall* folds out below it. Dropped files import as one batch with a progress dialog; the app is locked until it finishes (the dialog can be minimised, and survives a reload or restart) |
 | **Topic map** / **Review cards** | the topic layer as a graph (new topics fold out at the bottom); FSRS review session |
 | **More ▾** | the search page with filters, the review queue (its count sits on the menu), the weekly digest, the decision log |
-| **Home** | one ruled sheet: search with live results, today's numbers (cards due, review queue, papers captured this week), six asset counts with 7-day deltas, then capture, recently captured papers and recall side by side |
+| **Home** | one ruled sheet: search with live results, today's numbers (cards due, review queue, papers captured this week), six asset counts with 7-day deltas, then capture, recently captured papers and recall side by side; what recall finds opens below them, a row per question |
 | **Read with Claude** (Home, optional) | drop the PDF of a new paper: with the Anthropic API selected, Claude identifies it, stops if the library already has it, otherwise reviews it in depth, writes RXF under your export instructions and vocabulary, validates and imports it; the review report is kept on the paper's page. `rhz read paper.pdf` |
 | **Settings** | appearance (language, light / dark / system theme, accent colour), chat Project setup (export instructions, vocabulary), storage folders, backups, Claude Desktop, Claude API (switch, model, key, test connection). *Advanced* holds moving the data folder, offline mode, the backup folder and restore, models and inference backend, review limits, remote snapshots |
 

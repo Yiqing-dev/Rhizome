@@ -121,6 +121,15 @@ msgstr "疑似编造的 ID（未入库）：{ids}"
 msgid "cli.related"
 msgstr "与你读过的这些论文相关："
 
+msgid "cli.recall_above"
+msgstr "最相关的结果已列在别的问题下"
+
+msgid "cli.recall_conflict"
+msgstr "与之矛盾：{what}（{n} 篇论文）"
+
+msgid "cli.recall_unreviewed"
+msgstr "可能矛盾，未审核：{what}（{n} 篇论文）"
+
 msgid "cli.no_results"
 msgstr "没有结果。"
 

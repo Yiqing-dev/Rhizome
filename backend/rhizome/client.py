@@ -28,6 +28,7 @@ class Client(Protocol):
     def related(self, entity_id: int) -> list[dict[str, Any]]: ...
     def neighbors(self, entity_id: int, hops: int = 1) -> dict[str, Any]: ...
     def recall(self, text: str, limit: int | None = None) -> list[dict[str, Any]]: ...
+    def recall_plan(self, text: str, limit: int | None = None) -> dict[str, Any]: ...
     def recall_code(self, source: str, limit: int | None = None) -> dict[str, Any]: ...
     def data(self, accession: str) -> dict[str, Any] | None: ...
     def queue(self, kind: str | None = None, limit: int = 20, offset: int = 0) -> dict[str, Any]: ...
@@ -92,8 +93,11 @@ class HttpClient:
         return self._get(f"/entity/{entity_id}/neighbors", hops=hops)
 
     def recall(self, text, limit=None):
-        r = self._post("/recall", {"text": text, "limit": limit})
-        return r["results"] if isinstance(r, dict) and "results" in r else r
+        return self.recall_plan(text, limit)["results"]
+
+    def recall_plan(self, text, limit=None):
+        # a server older than 0.1.22 searches the text as one question and names none
+        return {"questions": [], **self._post("/recall", {"text": text, "limit": limit})}
 
     def recall_code(self, source, limit=None):
         return self._post("/recall/code", {"text": source, "limit": limit})
@@ -259,17 +263,20 @@ class LocalClient:
             return neighbors(s, entity_id, hops=hops)
 
     def recall(self, text, limit=None):
-        from .services.recall import recall
+        return self.recall_plan(text, limit)["results"]
+
+    def recall_plan(self, text, limit=None):
+        from .services.recall import recall_plan
 
         with self._s() as s:
-            return recall(s, text, limit)
+            return recall_plan(s, text, limit)
 
     def recall_code(self, source, limit=None):
-        from .services.recall import context_from_code, recall
+        from .services.recall import context_from_code, recall_plan
 
         ctx = context_from_code(source)
         with self._s() as s:
-            return {"context": ctx, "results": recall(s, ctx, limit)}
+            return {"context": ctx, **recall_plan(s, ctx, limit)}
 
     def data(self, accession):
         from .services.datasets import dataset_info

@@ -345,13 +345,13 @@ RXF 里的 user\_insights，也就是你在讨论中说出的判断和联想，�
 | `GET /topic-map` | 获取主题全景的聚合数据 |
 | `POST /topic` | 新建主题，同时触发回溯重标注任务 |
 | `GET /review`、`POST /decision` | 审核队列，以及写入人工决定 |
-| `POST /recall` | 输入一段上下文，返回相关的已有资产 |
+| `POST /recall` | 输入一段上下文，拆成若干问题分别查找；返回这些问题、相关的已有资产、匹配理由和与之矛盾的论断 |
 | `GET /jobs/{id}` | 查询异步任务的状态 |
 
 **MCP（供 Claude Desktop 使用）**
 
 - `rhz_ingest`：在 Claude Desktop 里讨论完一篇论文后，说一句“存入 Rhizome”，Claude 就会生成 RXF 并直接提交，省掉保存文件这一步。
-- `rhz_recall`：讨论新的分析方案时，Claude 用当前上下文去查库，返回你读过但可能已经忘了的相关资产。
+- `rhz_recall`：讨论新的分析方案时，Claude 用当前上下文去查库，返回你读过但可能已经忘了的相关资产，并说明理由；论断有反对意见时两边都给出。
 - `rhz_search`、`rhz_get`、`rhz_related`：主动查询。
 - `rhz_digest`、`rhz_topic_changes`：每周综合的候选对，以及某个主题子树这个月新增的论文、资产和矛盾；文字说明由 Claude 据此写出。
 - `rhz_queue`、`rhz_decide`：维护类工具。你说一句“处理这周的审核队列”，Claude 分页读出待审项并给出判断，你确认后写回库里。回溯标注、每周综合的说明这类需要推理的批量工作，都走这条路，用的是你的订阅额度。

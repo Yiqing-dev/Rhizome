@@ -112,7 +112,7 @@ def claim_balance(s: Session, claim: Entity) -> dict[str, Any]:
     """The papers for and against a claim, each with its year, evidence, strength and stated limits,
     and the claims a human said contradict it. A paper against it names the opposing claim it
     states (``states``), when there is one."""
-    opposing = _opposing_claims(s, [claim]).get(claim.id, [])
+    opposing = opposing_claims(s, [claim]).get(claim.id, [])
     rows = s.execute(select(Edge, Entity, Work.year).join(Entity, Entity.id == Edge.src)
                      .outerjoin(Work, Work.entity_id == Entity.id)
                      .where(Edge.dst == claim.id, Edge.type.in_(("supports", "contradicts")), Entity.type == "work",
@@ -136,7 +136,7 @@ def claim_balance(s: Session, claim: Entity) -> dict[str, Any]:
     return out
 
 
-def _opposing_claims(s: Session, claims: list[Entity]) -> dict[int, list[Entity]]:
+def opposing_claims(s: Session, claims: list[Entity]) -> dict[int, list[Entity]]:
     """claim id -> the claims a human said contradict it (merges since then are followed)."""
     from ..pipeline.graph import Graph
 
@@ -420,7 +420,7 @@ def _disagreements(s: Session, works) -> list[dict[str, Any]]:
         .order_by(Entity.id)).scalars()}
     if not claims:
         return []
-    opposing = _opposing_claims(s, list(claims.values()))
+    opposing = opposing_claims(s, list(claims.values()))
     others = {o.id: o for found in opposing.values() for o in found}
     # one read for every claim: a broad topic has hundreds of contested ones
     papers: dict[tuple[int, str], list[dict[str, Any]]] = defaultdict(list)

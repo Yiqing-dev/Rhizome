@@ -345,15 +345,26 @@ def recall(text: Optional[str] = typer.Argument(None), from_file: Optional[Path]
     c = _client(create=False)
     if from_file:
         res = c.recall_code(from_file.read_text(encoding="utf-8", errors="replace"), limit)
-        hits = res["results"]
     else:
-        hits = c.recall(text or sys.stdin.read(), limit)
+        res = c.recall_plan(text or sys.stdin.read(), limit)
+    hits, questions = res["results"], res.get("questions") or []
     if _out(hits):
         return
     if not hits:
         typer.echo(_("cli.no_results"))
-    for h in hits:
-        typer.echo(_hit_line(h))
+    for n, q in enumerate(questions if len(questions) > 1 else [None]):
+        # every result once, under the question it answers best
+        mine = [h for h in hits if q is None or h["matches"][0]["n"] == n]
+        if q is not None:
+            typer.secho(_clip(q["text"], 110), bold=True)
+            if not mine:
+                typer.echo("  " + _("cli.recall_above" if q["results"] else "cli.no_results"))
+        for h in mine:
+            typer.echo(_hit_line(h))
+            for x in h.get("conflicts") or []:
+                key = "cli.recall_unreviewed" if x["status"] == "unreviewed" else "cli.recall_conflict"
+                what = x["name"] or (x["papers"][0]["title"] if x["papers"] else "")
+                typer.secho("        " + _(key, what=_clip(what, 90), n=x["papers_total"]), fg="yellow")
 
 
 # ---- maintenance -----------------------------------------------------------------------------
