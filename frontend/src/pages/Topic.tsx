@@ -1,37 +1,51 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { api, type OrganiseRun, type TopicItem } from "../api";
+import { api, type OrganiseRun, type TopicItem, type TopicScope } from "../api";
+import { Disagreements } from "../components/Evidence";
+import { MethodDataset, Timeline } from "../components/TopicFigures";
 import { EntityLink, Loading, TypeBadge } from "../components/common";
 import { useJob, useLoad } from "../hooks";
 import { href, go } from "../router";
 
 const COLUMNS = ["dataset", "method", "idea", "claim", "work"] as const;
-const ROLES = ["about", "applicable_to", "proposes", "uses", "produces", "evaluates"];
+const ROLES = ["proposes", "uses", "produces", "evaluates"];
+const SCOPES = ["about", "applicable", "all"] as const;
 
 export default function TopicPage({ id, query }: { id: number; query?: URLSearchParams }) {
   const { t } = useTranslation();
-  const role = query?.get("role") ?? "";
+  const asked = query?.get("role") ?? "";
+  const role = ROLES.includes(asked) ? asked : "";
+  // no scope in the address = papers about the topic, or all of them when none is about it
+  const scope = SCOPES.find((s) => s === query?.get("scope")) ?? "auto";
+  const year = Number(query?.get("year")) || null;
   const [mergeInto, setMergeInto] = useState("");
-  const setRole = (r: string) => go(`topic/${id}`, { role: r || undefined });
-  const page = useLoad(() => api.topicAssets(id, role || undefined), [id, role]);
+  const show = (q: { role?: string; scope?: TopicScope; year?: number | null }) => {
+    const next = { role, scope: scope === "auto" ? undefined : scope, year, ...q };
+    go(`topic/${id}`, { role: next.role || undefined, scope: next.scope, year: next.year ?? undefined });
+  };
+  const page = useLoad(() => api.topicAssets(id, scope, year, role || undefined), [id, scope, year, role]);
+  const overview = useLoad(() => api.topicOverview(id, scope, year), [id, scope, year]);
   const [run, setRun] = useState<OrganiseRun | null>(null);
   const organise = useJob("organise_topic", (j) => {
     setRun(j.status === "failed" ? { error: j.error ?? "" } : (j.result as OrganiseRun));
     page.reload();
+    overview.reload();
   }, { topic: page.data?.topic.key ?? "" });
   const [more, setMore] = useState<Record<string, TopicItem[]>>({});
-  useEffect(() => setMore({}), [id, role]);
-  const p = page.data;
+  useEffect(() => setMore({}), [id, scope, year, role]);
+  // what is on screen belongs to this topic: another one's figures do not stay up while it loads
+  const p = page.data?.topic.id === id ? page.data : null;
+  const o = p ? overview.data : null;
   useEffect(() => { if (p) document.title = `${p.topic.name} · ${t("app.name")}`; }, [p, t]);
   async function showMore(col: (typeof COLUMNS)[number]) {
     if (!p) return;
     const have = p.columns[col].length + (more[col]?.length ?? 0);
-    const r = await api.topicAssets(id, role || undefined, col, have);
+    const r = await api.topicAssets(id, scope, year, role || undefined, col, have);
     setMore({ ...more, [col]: [...(more[col] ?? []), ...r.columns[col]] });
   }
   return (
-    <div className={`stack ${page.loading && p ? "reloading" : ""}`}>
+    <div className={`stack ${(page.loading || overview.loading) && p ? "reloading" : ""}`}>
       <Loading error={page.error} loading={page.loading && !p} skeleton="topic" />
       {p && (
         <>
@@ -52,16 +66,6 @@ export default function TopicPage({ id, query }: { id: number; query?: URLSearch
               </div>
             )}
             <div className="row wrap">
-              <div className="row wrap">
-                <label className={`chip ${role === "" ? "on" : ""}`}>
-                  <input type="radio" name="role" checked={role === ""} onChange={() => setRole("")} />{t("search.any_role")}
-                </label>
-                {ROLES.map((r) => (
-                  <label key={r} className={`chip ${role === r ? "on" : ""}`}>
-                    <input type="radio" name="role" checked={role === r} onChange={() => setRole(r)} />{t(`edge.${r}`)}
-                  </label>
-                ))}
-              </div>
               {p.topic.status === "candidate" && (
                 <button className="primary" onClick={() => api.decide("confirm_topic", { key: p.topic.key }).then(page.reload)}>
                   {t("topic.confirm")}
@@ -106,6 +110,27 @@ export default function TopicPage({ id, query }: { id: number; query?: URLSearch
               </div>
             </details>
           </header>
+          {o && (
+            <div className="row wrap topic-scope" role="group" aria-label={t("topic.scope")}>
+              {SCOPES.map((s) => (
+                <label key={s} className={`chip ${o.scope === s ? "on" : ""}`} title={t(`topic.scope_${s}_hint`)}>
+                  <input type="radio" name="scope" checked={o.scope === s} onChange={() => show({ scope: s })} />
+                  {t(`topic.scope_${s}`)} <b>{o.papers[s]}</b>
+                </label>
+              ))}
+              {year !== null && <button type="button" className="chip on" onClick={() => show({ year: null })} aria-label={t("topic.clear_year", { year })}>{year} ✕</button>}
+            </div>
+          )}
+          {o && <div className={`topic-figures ${o.matrix.datasets.length > 6 ? "wide" : ""}`}><Timeline o={o} onYear={(y) => show({ year: y })} /><MethodDataset id={id} o={o} /></div>}
+          {o && <Disagreements items={o.disagreements} />}
+          <div className="row wrap topic-roles" role="group" aria-label={t("topic.role")}>
+            <span className="muted small">{t("topic.role")}</span>
+            {["", ...ROLES].map((r) => (
+              <label key={r} className={`chip ${role === r ? "on" : ""}`}>
+                <input type="radio" name="role" checked={role === r} onChange={() => show({ role: r })} />{r ? t(`edge.${r}`) : t("search.any_role")}
+              </label>
+            ))}
+          </div>
           <div className="columns">
             {COLUMNS.map((col) => (
               <section key={col} className={`column t-${col}`}>
@@ -118,9 +143,9 @@ export default function TopicPage({ id, query }: { id: number; query?: URLSearch
                       {it.contested && <span className="pill warn">{t("topic.contested")}</span>}
                       {it.origin === "user" && <span className="pill user">{t("origin.user")}</span>}
                       <div className="roles">
-                        {it.roles.map((r) => t(`edge.${r}`)).join(" · ")}
+                        {col === "claim" ? t("claim.tally", { for: it.supports ?? 0, against: it.contradicts ?? 0 }) : it.roles.map((r) => t(`edge.${r}`)).join(" · ")}
                         {it.year ? ` · ${it.year}` : ""}
-                        {it.works > 1 ? ` · ${t("topic.n_works", { n: it.works })}` : ""}
+                        {col !== "claim" && it.works > 1 ? ` · ${t("topic.n_works", { n: it.works })}` : ""}
                       </div>
                     </li>
                   ))}

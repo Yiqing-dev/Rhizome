@@ -37,7 +37,9 @@ cloud folder (Settings → Backups, or `rhz settings set backup_dir "D:\\Backups
   call goes to the review queue with each side's papers, evidence and stated limits. Answering "they
   contradict" there counts for every paper that states either claim, later ones included.
 - **Find**: hybrid search (vectors + FTS5) at asset level; every hit carries its source paper and the
-  evidence location. Topic pages split a topic subtree into data / methods / ideas / claims / papers.
+  evidence location. Topic pages split a topic subtree into data / methods / ideas / claims / papers, and tell the papers
+  *about* a topic from those it only *applies* to. They also show papers per year, which methods and data
+  occur in the same papers, and where papers disagree. A claim shows the papers for and against it side by side.
 - **Recall**: `relevance × forgetting` — in Claude (`rhz_recall`), on an HPC login node
   (`rhz recall --from-file analysis.py` against a read-only snapshot), and automatically on ingest.
 - **Internalise**: weekly synthesis of close-but-unlinked asset pairs across communities, a contested
@@ -188,7 +190,7 @@ pip wheel ./backend -w wheels && pip install --no-index --find-links wheels rhiz
 | Path | Contents |
 | --- | --- |
 | `backend/` | FastAPI app, pipeline, CLI (`rhz`), MCP server, Alembic migrations, tests |
-| `frontend/` | React + sigma.js + Cytoscape.js + react-i18next UI |
+| `frontend/` | React + react-i18next UI (the figures and graphs are plain HTML and SVG) |
 | `desktop/` | Tauri v2 shell + PyInstaller sidecar spec → Windows NSIS installer |
 | `rxf-spec/` | RXF JSON Schema, examples (synthetic), export instructions (zh / en) |
 | `docs/` | Design document and implementation notes |

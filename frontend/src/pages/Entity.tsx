@@ -2,41 +2,15 @@
 import { Fragment, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, ApiError, errorText, type Card, type EdgeView, type ExportView } from "../api";
+import { ClaimBalance, EdgeActions } from "../components/Evidence";
 import LocalGraph from "../components/LocalGraph";
-import { EntityLink, Legend, Loading, TypeBadge, edgeToken } from "../components/common";
-import { showToast } from "../components/Toast";
-import { GraphIcon } from "../components/icons";
+import { EntityLink, Loading, TypeBadge, edgeToken } from "../components/common";
 import { useLoad } from "../hooks";
 import { fmtDate } from "../i18n";
 import { href } from "../router";
 
 const EDGE_ORDER = ["about", "applicable_to", "proposes", "uses", "produces", "evaluates", "supports", "contradicts",
   "extends", "relates_to", "cites", "is_a", "of_organism", "of_modality"];
-
-function EdgeActions({ card, e, onChanged }: { card: Card; e: EdgeView; onChanged: () => void }) {
-  const { t } = useTranslation();
-  const [busy, setBusy] = useState(false);
-  const src = e.direction === "out" ? card.key : e.other.key;
-  const dst = e.direction === "out" ? e.other.key : card.key;
-  const set = async (s: string) => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      await api.decide("edge_status", { src, dst, type: e.type, status: s });
-      onChanged(); // the row's strike-through, pill and the graph follow the card, not local state
-    } catch (err) {
-      showToast(errorText(err, t));
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <span className="edge-actions">
-      {e.status !== "confirmed" && <button className="link" disabled={busy} onClick={() => set("confirmed")}>{t("action.confirm")}</button>}
-      {e.status !== "rejected" && <button className="link danger" disabled={busy} onClick={() => set("rejected")}>{t("action.reject")}</button>}
-    </span>
-  );
-}
 
 /** Corrections as human decisions (each one listed under Decisions, where it can be undone). */
 function EditMenu({ card, onDone }: { card: Card; onDone: () => void }) {
@@ -93,12 +67,15 @@ function EditMenu({ card, onDone }: { card: Card; onDone: () => void }) {
 function EdgeGroups({ card, onChanged }: { card: Card; onChanged: () => void }) {
   const { t } = useTranslation();
   const [extra, setExtra] = useState<Record<string, EdgeView[]>>({});
-  const groups = Object.entries(card.edges).sort(([a], [b]) => EDGE_ORDER.indexOf(a) - EDGE_ORDER.indexOf(b))
+  const groups = Object.entries(card.edges)
+    .filter(([type]) => !(card.balance && (type === "supports" || type === "contradicts")))  // shown side by side above
+    .sort(([a], [b]) => EDGE_ORDER.indexOf(a) - EDGE_ORDER.indexOf(b))
     .map(([type, edges]) => [type, [...edges, ...(extra[type] ?? [])]] as [string, EdgeView[]]);
   async function more(type: string, have: number) {
     const r = await api.entityEdges(card.id, type, have);
     setExtra({ ...extra, [type]: [...(extra[type] ?? []), ...r.edges.filter((e) => !card.edges[type].some((x) => x.id === e.id))] });
   }
+  if (!groups.length) return null;
   return (
     <div className="edge-groups">
       {groups.map(([type, edges]) => (
@@ -118,7 +95,7 @@ function EdgeGroups({ card, onChanged }: { card: Card; onChanged: () => void }) 
                   {e.attrs?.origin === "user" ? <span className="pill user">{t("origin.user")}</span> : null}
                   {e.status !== "auto" ? <span className="pill">{t(`status.${e.status}`)}</span> : null}
                 </span>
-                <EdgeActions card={card} e={e} onChanged={onChanged} />
+                <EdgeActions src={e.direction === "out" ? card.key : e.other.key} dst={e.direction === "out" ? e.other.key : card.key} type={e.type} status={e.status} onChanged={onChanged} />
               </li>
             ))}
           </ul>
@@ -270,14 +247,10 @@ function otherName(c: Card, lng: string): string | null {
 
 export default function EntityPage({ id }: { id: number }) {
   const { t, i18n } = useTranslation();
-  const [hops, setHops] = useState(1);
   const card = useLoad(() => api.entity(id), [id]);
-  const graph = useLoad(() => api.neighbors(id, hops), [id, hops]);
   const related = useLoad(() => api.related(id), [id]);
   const c = card.data;
   useEffect(() => { if (c) document.title = `${c.name} · ${t("app.name")}`; }, [c, t]);
-  const nodeTypes = graph.data ? new Set(graph.data.nodes.map((n) => n.type)) : undefined;
-  const edgeTypes = graph.data ? new Set(graph.data.edges.map((e) => e.type)) : undefined;
   return (
     <div className="stack">
       <Loading error={card.error} loading={card.loading && !c} skeleton="entity" />
@@ -303,25 +276,14 @@ export default function EntityPage({ id }: { id: number }) {
           </header>
           {c.type === "work" ? <PaperCard card={c} onChanged={() => card.reload()} /> : <AssetAttrs card={c} />}
           <EditMenu card={c} onDone={card.reload} />
+          {c.id === id && <ClaimBalance card={c} onChanged={card.reload} />}
+          <LocalGraph center={c.id} version={c} />
           <div className="two-col">
-            <EdgeGroups card={c} onChanged={() => { card.reload(); graph.reload(); }} />
+            <EdgeGroups card={c} onChanged={card.reload} />
             <div className="stack">
-              <section className="graph-card">
-                <header>
-                  <GraphIcon />
-                  <b>{t("graph.local")}</b>
-                  <span className="spacer grow" />
-                  <select value={hops} onChange={(e) => setHops(Number(e.target.value))}>
-                    <option value={1}>{t("graph.hops", { n: 1 })}</option>
-                    <option value={2}>{t("graph.hops", { n: 2 })}</option>
-                  </select>
-                </header>
-                {graph.data && <LocalGraph graph={graph.data} center={id} />}
-                {graph.data && <Legend nodeTypes={nodeTypes} edgeTypes={edgeTypes} />}
-                {graph.data?.has_more && <p className="muted small" style={{ padding: "0.4rem 0.9rem" }}>{t("graph.truncated", { n: graph.data.total_nodes })}</p>}
-              </section>
               <section className="stack-sm">
                 <h3>{t("entity.related")}</h3>
+                {related.loading && !related.data && <p className="muted small">{t("common.loading")}</p>}
                 {related.data && related.data.related.length === 0 && <p className="muted small">{t("entity.no_related")}</p>}
                 <ul className="related">
                   {(related.data?.related ?? []).map((r: any) => (

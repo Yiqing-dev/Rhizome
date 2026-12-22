@@ -1,153 +1,167 @@
 // SPDX-License-Identifier: Apache-2.0
-import { NodeSquareProgram } from "@sigma/node-square";
-import Graph from "graphology";
-import forceAtlas2 from "graphology-layout-forceatlas2";
-import noverlap from "graphology-layout-noverlap";
-import { useEffect, useRef, useState } from "react";
-import Sigma from "sigma";
-import type { Settings } from "sigma/settings";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TopicMap } from "../api";
-import { go } from "../router";
-import { communityColor, cssVar, graphFont, tint } from "./colors";
+import { graphFont } from "./colors";
+import { LABEL_SIZE, labelSize, layoutMap, visibleLabels } from "./mapLayout";
 
-type LabelData = { x: number; y: number; size: number; label?: string | null; color?: string };
+type Camera = { x: number; y: number; k: number };  // screen = graph * k + (x, y)
+const MIN = 0.1, MAX = 5;
 
-/** Modernist labels: plain ink type to the right of the square, no halo. */
-function drawLabel(ctx: CanvasRenderingContext2D, data: LabelData, settings: Settings): void {
-  if (!data.label) return;
-  ctx.font = `${settings.labelWeight} ${settings.labelSize}px ${settings.labelFont}`;
-  ctx.fillStyle = settings.labelColor.color ?? "#1c1f1a";
-  ctx.fillText(data.label, data.x + data.size + 5, data.y + settings.labelSize / 3);
+const canvas = typeof document === "undefined" ? null : document.createElement("canvas").getContext("2d");
+function measure(s: string, bold: boolean): number {
+  if (!canvas) return s.length * 7;
+  canvas.font = `${bold ? 800 : 600} ${LABEL_SIZE}px ${graphFont()}, sans-serif`;
+  return canvas.measureText(s).width;
 }
 
-/** Hover: an accent square around the node and the label in a 2px ink-ruled box. */
-function drawHover(ctx: CanvasRenderingContext2D, data: LabelData, settings: Settings): void {
-  const size = settings.labelSize, pad = 6;
-  const bg = cssVar("--bg", "#ffffff"), inkCol = cssVar("--ink", "#1c1f1a"), accent = cssVar("--accent", "#ec3013");
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = accent;
-  ctx.strokeRect(data.x - data.size - 3, data.y - data.size - 3, data.size * 2 + 6, data.size * 2 + 6);
-  if (!data.label) return;
-  ctx.font = `700 ${size}px ${settings.labelFont}`;
-  const w = ctx.measureText(data.label).width;
-  const x = data.x + data.size + 5, top = data.y - size / 2 - pad;
-  ctx.fillStyle = bg;
-  ctx.fillRect(x - pad, top, w + pad * 2, size + pad * 2);
-  ctx.strokeStyle = inkCol;
-  ctx.strokeRect(x - pad, top, w + pad * 2, size + pad * 2);
-  ctx.fillStyle = inkCol;
-  ctx.fillText(data.label, x, data.y + size / 3);
-}
-
-/** Positions: a phyllotaxis spiral by size (the biggest topics in the middle) as the start, the
- * force layout on top of it when there are is_a edges to pull families together, then a
- * no-overlap pass so squares never sit on each other. */
-function layout(g: Graph): void {
-  const ids = g.nodes().sort((a, b) => g.getNodeAttribute(b, "size") - g.getNodeAttribute(a, "size"));
-  const golden = Math.PI * (3 - Math.sqrt(5));
-  ids.forEach((id, i) => {
-    const r = 16 * Math.sqrt(i + 1), t = i * golden;
-    g.setNodeAttribute(id, "x", r * Math.cos(t));
-    g.setNodeAttribute(id, "y", r * Math.sin(t));
-  });
-  const n = g.order;
-  if (g.size > 0 && n > 1) {
-    forceAtlas2.assign(g, {
-      iterations: Math.min(700, 150 + n * 2),
-      settings: { ...forceAtlas2.inferSettings(g), gravity: 0.12, scalingRatio: 60, adjustSizes: true, barnesHutOptimize: n > 150, slowDown: 4, outboundAttractionDistribution: true },
-    });
-  }
-  noverlap.assign(g, { maxIterations: 200, settings: { margin: 12, ratio: 1.8, expansion: 1.4 } });
-}
-
-/** Topic layer only (WebGL), aggregated server-side: square nodes sized by assets per topic,
- * coloured by community (a community of one stays neutral); candidates are washed toward the
- * ground. `focus` centres and highlights a node (the list beside the map drives it). */
-export default function TopicGraph({ map, onHover, focus }: { map: TopicMap; onHover?: (id: number | null) => void; focus?: number | null }) {
+/** The topic layer: one block per family, squares sized by `value`, lines where topics share papers.
+ * SVG in the page's own colours. `focus` centres on a topic (the list beside the map drives it). */
+export default function TopicGraph({ map, value, shared, hover, focus, onHover }: {
+  map: TopicMap; value: (n: TopicMap["nodes"][number]) => number; shared: boolean;
+  hover: number | null; focus: number | null; onHover: (id: number | null) => void;
+}) {
   const { t } = useTranslation();
-  const ref = useRef<HTMLDivElement>(null);
-  const sigmaRef = useRef<Sigma | null>(null);
-  const hoverRef = useRef<{ set: (id: string | null) => void } | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const [frame, setFrame] = useState<{ w: number; h: number } | null>(null);
+  const [fonts, setFonts] = useState(0);  // labels are measured again once the web font is in
+  const [cam, setCam] = useState<Camera | null>(null);
+  const live = useRef<Camera | null>(null);
+  live.current = cam;
+  const anim = useRef(0);
+  const drag = useRef<{ x: number; y: number; cam: Camera; moved: boolean } | null>(null);
+  const layout = useMemo(() => layoutMap(map, value, measure), [map, value, fonts]);
+  useEffect(() => { document.fonts?.ready.then(() => setFonts(1)); }, []);
   useEffect(() => {
-    if (!ref.current) return;
-    const g = new Graph({ type: "directed", multi: false });
-    const bg = cssVar("--bg", "#ffffff"), inkCol = cssVar("--ink", "#1c1f1a");
-    const neutral = tint(inkCol, bg, 0.6), edgeCol = tint(inkCol, bg, 0.72), dim = tint(inkCol, bg, 0.88);
-    const members = new Map<number, number>();
-    map.nodes.forEach((n) => { if (n.community !== null) members.set(n.community, (members.get(n.community) ?? 0) + 1); });
-    const colourOf = (n: TopicMap["nodes"][number]) =>
-      n.community !== null && (members.get(n.community) ?? 0) >= 2 ? communityColor(n.community) : neutral;
-    map.nodes.forEach((n) => {
-      g.addNode(String(n.id), {
-        label: n.name, x: 0, y: 0, size: 4 + Math.sqrt(n.size) * 3,
-        color: n.status === "candidate" ? tint(colourOf(n), bg, 0.55) : colourOf(n), type: "square",
-      });
-    });
-    map.edges.forEach((e) => {
-      const s = String(e.src), d = String(e.dst);
-      if (g.hasNode(s) && g.hasNode(d) && !g.hasEdge(s, d)) g.addEdge(s, d, { size: 1.2, color: edgeCol, type: "arrow" });
-    });
-    layout(g);
-    let sigma: Sigma;
-    try {
-      sigma = new Sigma(g, ref.current, {
-        nodeProgramClasses: { square: NodeSquareProgram }, defaultNodeType: "square",
-        renderEdgeLabels: false, labelColor: { color: inkCol },
-        labelFont: graphFont(), labelSize: 12, labelWeight: "600", defaultEdgeType: "arrow",
-        // the biggest topic in each cell of a coarse grid gets a label; zooming in shows more
-        labelRenderedSizeThreshold: 5, labelDensity: 0.16, labelGridCellSize: 140,
-        defaultDrawNodeLabel: drawLabel, defaultDrawNodeHover: drawHover,
-      });
-    } catch (e) {
-      setFailed(String((e as Error)?.message ?? e)); // no WebGL (old GPU driver, remote desktop)
-      return;
-    }
-    sigmaRef.current = sigma;
-    let hovered: string | null = null;
-    sigma.setSetting("nodeReducer", (node, data) => {
-      if (!hovered) return data;
-      if (node === hovered || g.areNeighbors(node, hovered)) return { ...data, zIndex: 1, highlighted: node === hovered, forceLabel: true };
-      return { ...data, color: dim, label: "" };
-    });
-    sigma.setSetting("edgeReducer", (edge, data) => {
-      if (!hovered) return data;
-      return g.hasExtremity(edge, hovered) ? { ...data, color: inkCol, size: 2 } : { ...data, hidden: true };
-    });
-    const setHover = (id: string | null) => { hovered = id; sigma.refresh(); };
-    hoverRef.current = { set: setHover };
-    sigma.on("enterNode", ({ node }) => { setHover(node); onHover?.(Number(node)); });
-    sigma.on("leaveNode", () => { setHover(null); onHover?.(null); });
-    sigma.on("clickNode", ({ node }) => go(`topic/${node}`));
-    return () => { sigmaRef.current = null; hoverRef.current = null; sigma.kill(); };
-  }, [map, onHover]);
+    if (!box.current) return;
+    const ro = new ResizeObserver(([e]) => setFrame({ w: e.contentRect.width, h: e.contentRect.height }));
+    ro.observe(box.current);
+    return () => ro.disconnect();
+  }, []);
 
-  useEffect(() => {  // the list beside the map: hover a row to find its square
-    const sigma = sigmaRef.current;
-    if (!sigma) return;
-    if (focus === null || focus === undefined || !sigma.getGraph().hasNode(String(focus))) { hoverRef.current?.set(null); return; }
-    hoverRef.current?.set(String(focus));
-    const d = sigma.getNodeDisplayData(String(focus));
-    if (d) sigma.getCamera().animate({ x: d.x, y: d.y, ratio: Math.min(sigma.getCamera().ratio, 0.5) }, { duration: 300 });
-  }, [focus]);
+  const fitted = useMemo<Camera | null>(() => {
+    if (!frame) return null;
+    const fit = (side: number) => Math.min(1.3, (frame.w - 32 - side) / layout.w, (frame.h - 32) / layout.h);
+    const side = fit(0) < 0.85 ? Math.min(90, frame.w / 6) : 0;  // zoomed out, labels are wider than their blocks
+    const k = fit(side);
+    return { k, x: (frame.w - side) / 2 - (layout.x + layout.w / 2) * k, y: frame.h / 2 - (layout.y + layout.h / 2) * k };
+  }, [frame, layout]);
+  useEffect(() => { cancelAnimationFrame(anim.current); setCam(fitted); }, [fitted]);
+  useEffect(() => () => cancelAnimationFrame(anim.current), []);
 
-  const cam = (fn: (c: ReturnType<Sigma["getCamera"]>) => void) => { const s = sigmaRef.current; if (s) fn(s.getCamera()); };
-  if (failed) {
-    return (
-      <div className="graph tall stack-sm" style={{ overflow: "auto", padding: "1rem" }}>
-        <p className="muted small">{failed}</p>
-        <ul className="plain">{map.nodes.map((n) => <li key={n.id}><a href={`#/topic/${n.id}`}>{n.name}</a> <span className="muted small">{n.size}</span></li>)}</ul>
-      </div>
-    );
-  }
+  const glide = useCallback((to: Camera) => {
+    const from = live.current;
+    cancelAnimationFrame(anim.current);
+    if (!from || window.matchMedia("(prefers-reduced-motion: reduce)").matches) { setCam(to); return; }
+    const t0 = performance.now();
+    const step = (now: number) => {
+      const p = Math.min(1, (now - t0) / 220), q = 1 - (1 - p) ** 3;
+      setCam({ x: from.x + (to.x - from.x) * q, y: from.y + (to.y - from.y) * q, k: from.k + (to.k - from.k) * q });
+      if (p < 1) anim.current = requestAnimationFrame(step);
+    };
+    anim.current = requestAnimationFrame(step);
+  }, []);
+  const zoomed = (c: Camera, f: number, px: number, py: number): Camera => {
+    const k = Math.max(MIN, Math.min(MAX, c.k * f));
+    return { k, x: px - (px - c.x) * (k / c.k), y: py - (py - c.y) * (k / c.k) };
+  };
+  useEffect(() => {  // not React's onWheel: that one is passive and cannot keep the page still
+    const el = box.current;
+    if (!el) return;
+    const wheel = (e: WheelEvent) => {
+      e.preventDefault();
+      cancelAnimationFrame(anim.current);
+      // one mouse notch (~100px) is a 1.22x step around the pointer; trackpad deltas are small and smooth
+      const d = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
+      const f = Math.exp(-Math.max(-120, Math.min(120, d)) * (e.ctrlKey ? 0.01 : 0.002));
+      const r = el.getBoundingClientRect();
+      setCam((c) => c && zoomed(c, f, e.clientX - r.left, e.clientY - r.top));
+    };
+    el.addEventListener("wheel", wheel, { passive: false });
+    return () => el.removeEventListener("wheel", wheel);
+  }, []);
+  useEffect(() => {
+    const p = focus === null ? undefined : layout.nodes.get(focus);
+    if (!p || !frame || !live.current) return;
+    const { x, y, k } = live.current;
+    const sx = p.x * k + x, sy = p.y * k + y;
+    if (k >= 0.7 && sx > 40 && sy > 40 && sx < frame.w - 160 && sy < frame.h - 40) return;  // in view already
+    const to = Math.max(k, 0.9);
+    glide({ k: to, x: frame.w / 2 - p.x * to, y: frame.h / 2 - p.y * to });
+  }, [focus, layout, frame, glide]);
+
+  const k = cam?.k ?? 1;
+  const labels = useMemo(() => visibleLabels(layout, k), [layout, k]);
+  const size = labelSize(k);
+  const links = map.shared;
+  const most = Math.max(1, ...links.map((l) => l.papers));
+  const near = useMemo(() => {
+    if (hover === null) return null;
+    const s = new Set([hover]);
+    map.edges.forEach((e) => { if (e.src === hover) s.add(e.dst); if (e.dst === hover) s.add(e.src); });
+    if (shared) links.forEach((l) => { if (l.a === hover) s.add(l.b); if (l.b === hover) s.add(l.a); });
+    return s;
+  }, [hover, map, links, shared]);
+  const candidate = useMemo(() => new Set(map.nodes.filter((n) => n.status === "candidate").map((n) => n.id)), [map]);
+  // hundreds of lines at full strength are a grey sheet: they fade as they get many, hover brings them back
+  const faint = Math.max(0.05, Math.min(0.16, 0.16 * Math.sqrt(50 / Math.max(1, links.length))));
+  const zoom = (f: number) => { if (cam && frame) glide(zoomed(cam, f, frame.w / 2, frame.h / 2)); };
+
   return (
     <div className="graph-wrap">
-      <div className="graph tall" ref={ref} />
+      <div className="graph tall topic-graph" ref={box}
+        onPointerDown={(e) => { if (cam && e.button === 0) { cancelAnimationFrame(anim.current); drag.current = { x: e.clientX, y: e.clientY, cam, moved: false }; } }}
+        onPointerMove={(e) => {
+          const d = drag.current;
+          if (!d) return;
+          const dx = e.clientX - d.x, dy = e.clientY - d.y;
+          if (!d.moved && Math.hypot(dx, dy) < 4) return;
+          if (!d.moved) { d.moved = true; e.currentTarget.setPointerCapture(e.pointerId); }
+          setCam({ ...d.cam, x: d.cam.x + dx, y: d.cam.y + dy });
+        }}
+        onPointerUp={() => { const d = drag.current; if (d && !d.moved) drag.current = null; else window.setTimeout(() => { drag.current = null; }, 0); }}
+        onPointerCancel={() => { drag.current = null; }}
+        onClickCapture={(e) => { if (drag.current?.moved) { e.preventDefault(); e.stopPropagation(); } }}
+        onDragStart={(e) => e.preventDefault()}>
+        {cam && (
+          <svg width="100%" height="100%" role="group" style={{ "--faint": faint } as React.CSSProperties} aria-label={t("map.title")}>
+            <g transform={`translate(${cam.x},${cam.y}) scale(${cam.k})`}>
+              {layout.blocks.map((b, i) => b.family !== null && (
+                <g key={i} className="family">
+                  <rect x={b.x} y={b.y} width={b.w} height={b.h} />
+                  <g transform={`translate(${b.x + 12},${b.y + 12})`}>{b.stems.map((d, j) => <path key={j} d={d} />)}</g>
+                </g>
+              ))}
+              {shared && links.map((l) => {
+                const a = layout.nodes.get(l.a), b = layout.nodes.get(l.b);
+                if (!a || !b) return null;
+                const on = hover !== null && (l.a === hover || l.b === hover);
+                const mx = (a.x + b.x) / 2 - (b.y - a.y) * 0.14, my = (a.y + b.y) / 2 + (b.x - a.x) * 0.14;
+                return <path key={`${l.a}-${l.b}`} className={`shares ${on ? "on" : near ? "dim" : ""}`} strokeWidth={(1 + 3 * (l.papers / most)) / Math.max(k, 0.6)} d={`M${a.x},${a.y}Q${mx},${my} ${b.x},${b.y}`} />;
+              })}
+              {[...layout.nodes.values()].map((p) => {
+                return (
+                  <a key={p.id} href={`#/topic/${p.id}`} className={`topic ${near && !near.has(p.id) ? "dim" : ""} ${candidate.has(p.id) ? "candidate" : ""}`}
+                    onPointerEnter={() => { if (!drag.current?.moved) onHover(p.id); }} onPointerLeave={() => onHover(null)} onFocus={() => onHover(p.id)} onBlur={() => onHover(null)}
+                    aria-label={p.label}>
+                    <rect className="hit" x={p.x - p.r - 4} y={p.y - Math.max(p.r, 9)} width={2 * p.r + 8 + (labels.has(p.id) ? (p.width * size / LABEL_SIZE) / k + 4 : 0)} height={2 * Math.max(p.r, 9)} />
+                    <rect className="square" x={p.x - p.r} y={p.y - p.r} width={2 * p.r} height={2 * p.r} />
+                    {hover === p.id && <rect className="ring" x={p.x - p.r - 3 / k} y={p.y - p.r - 3 / k} width={2 * p.r + 6 / k} height={2 * p.r + 6 / k} strokeWidth={2 / k} />}
+                  </a>
+                );
+              })}
+              {/* names last: no square is ever painted over one */}
+              {[...layout.nodes.values()].filter((p) => (near ? near.has(p.id) : labels.has(p.id))).map((p) => (
+                <text key={p.id} x={p.x + p.r + 6 / k} y={p.y} dy="0.35em" fontSize={size / k} strokeWidth={4 / k} className={p.root ? "root" : ""} aria-hidden>{p.label}</text>
+              ))}
+            </g>
+          </svg>
+        )}
+      </div>
       <div className="graph-controls" role="group" aria-label={t("map.zoom")}>
-        <button type="button" onClick={() => cam((c) => c.animatedZoom({ duration: 200 }))} title={t("map.zoom_in")} aria-label={t("map.zoom_in")}>+</button>
-        <button type="button" onClick={() => cam((c) => c.animatedUnzoom({ duration: 200 }))} title={t("map.zoom_out")} aria-label={t("map.zoom_out")}>−</button>
-        <button type="button" onClick={() => cam((c) => c.animatedReset({ duration: 250 }))} title={t("map.fit")} aria-label={t("map.fit")}>⤢</button>
+        <button type="button" onClick={() => zoom(1.5)} title={t("map.zoom_in")} aria-label={t("map.zoom_in")}>+</button>
+        <button type="button" onClick={() => zoom(1 / 1.5)} title={t("map.zoom_out")} aria-label={t("map.zoom_out")}>−</button>
+        <button type="button" onClick={() => fitted && glide(fitted)} title={t("map.fit")} aria-label={t("map.fit")}>⤢</button>
       </div>
     </div>
   );

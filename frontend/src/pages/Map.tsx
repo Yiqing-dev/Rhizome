@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { api, type OrganiseRun } from "../api";
+import { api, type OrganiseRun, type TopicMap } from "../api";
 import TopicGraph from "../components/TopicGraph";
 import { EmptyState, Loading } from "../components/common";
-import { communityColor, cssVar, tint } from "../components/colors";
 import { GraphIcon } from "../components/icons";
 import { useJob, useLoad } from "../hooks";
 import { go, href } from "../router";
+
+type Topic = TopicMap["nodes"][number];
+const MEASURES = ["work", "dataset", "method", "idea", "claim"] as const;
 
 export default function MapPage() {
   const { t } = useTranslation();
@@ -15,6 +17,9 @@ export default function MapPage() {
   const [hover, setHover] = useState<number | null>(null);
   const [focus, setFocus] = useState<number | null>(null);
   const [filter, setFilter] = useState("");
+  const [by, setBy] = useState<(typeof MEASURES)[number]>("work");
+  const [shared, setShared] = useState(true);
+  const value = useCallback((n: Topic) => (by === "work" ? n.size : n.counts[by] ?? 0), [by]);
   const map = useLoad(() => api.topicMap(cands), [cands]);
   const [form, setForm] = useState({ name: "", definition: "", examples: "", counter: "", parent: "" });
   const [busy, setBusy] = useState(false);
@@ -39,13 +44,9 @@ export default function MapPage() {
     }
   }
 
-  const nodes = map.data ? [...map.data.nodes].sort((a, b) => b.size - a.size) : [];
-  const members = new Map<number, number>();
-  nodes.forEach((n) => { if (n.community !== null) members.set(n.community, (members.get(n.community) ?? 0) + 1); });
-  const communities = [...members.values()].filter((n) => n >= 2).length;
-  const bg = cssVar("--bg", "#ffffff"), ink = cssVar("--ink", "#1c1f1a");
-  const colourOf = (n: (typeof nodes)[number]) =>
-    n.community !== null && (members.get(n.community) ?? 0) >= 2 ? communityColor(n.community) : tint(ink, bg, 0.6);
+  const nodes = useMemo(() => [...(map.data?.nodes ?? [])].sort((a, b) => value(b) - value(a) || a.name.localeCompare(b.name)), [map.data, value]);
+  const families = new Set(map.data?.edges.map((e) => map.data!.nodes.find((n) => n.id === e.dst)?.family)).size;
+  const looked = nodes.find((n) => n.id === (hover ?? focus));
   const needle = filter.trim().toLowerCase();
   const shown = needle ? nodes.filter((n) => n.name.toLowerCase().includes(needle)) : nodes;
   return (
@@ -84,21 +85,34 @@ export default function MapPage() {
               <GraphIcon />
               <b>{t("map.graph_title", { n: map.data.total_topics })}</b>
               <span className="grow" />
-              <span className="muted small">{communities > 0 ? t("map.communities", { n: communities }) : t("map.no_communities")}</span>
+              <span className="muted small">{families > 0 ? t("map.families", { n: families }) : t("map.no_families")}</span>
             </header>
-            <TopicGraph map={map.data} onHover={onHover} focus={focus} />
-            <div className="legend"><span className="muted">{t("map.legend")}</span></div>
+            <div className="map-filters">
+              <label>{t("map.size_by")}
+                <select value={by} onChange={(e) => setBy(e.target.value as typeof by)}>
+                  {MEASURES.map((m) => <option key={m} value={m}>{t(`column.${m}`)}</option>)}
+                </select></label>
+              <label className="check"><input type="checkbox" checked={shared} onChange={(e) => setShared(e.target.checked)} />{t("map.show_shared")}</label>
+            </div>
+            <TopicGraph map={map.data} value={value} shared={shared} hover={hover ?? focus} focus={focus} onHover={onHover} />
+            <div className="map-readout small">
+              {looked
+                ? <><b>{looked.name}</b>{looked.status === "candidate" && <span className="pill">{t("status.candidate")}</span>}
+                  <span>{t("map.about", { n: looked.counts.work ?? 0 })}</span>
+                  <span>{t("map.applicable", { n: looked.counts.applicable ?? 0 })}</span>
+                  {MEASURES.slice(1).map((m) => <span key={m}>{t(`column.${m}`)} {looked.counts[m] ?? 0}</span>)}</>
+                : <span className="muted">{t("map.legend")}</span>}
+            </div>
           </section>
           <aside className="map-side">
             <section className="card">
-              <header className="topic-list-head"><h3>{t("map.list_title")}</h3>
+              <header className="topic-list-head"><h3>{t("map.list_title", { by: t(`column.${by}`) })}</h3>
                 <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={t("map.find")} aria-label={t("map.find")} /></header>
               <ul className="topic-list" onMouseLeave={() => setFocus(null)}>
                 {shown.map((n) => (
                   <li key={n.id} onMouseEnter={() => setFocus(n.id)}
-                    style={{ "--cc": n.status === "candidate" ? tint(colourOf(n), bg, 0.55) : colourOf(n),
-                    background: hover === n.id || focus === n.id ? "var(--accent-soft)" : undefined } as React.CSSProperties}>
-                    <i /><a href={href(`topic/${n.id}`)}>{n.name}</a><span className="n">{n.size}</span>
+                    className={`${n.status === "candidate" ? "candidate" : ""} ${looked?.id === n.id ? "on" : ""}`}>
+                    <i /><a href={href(`topic/${n.id}`)} title={n.name}>{n.name}</a><span className="n">{value(n)}</span>
                   </li>
                 ))}
                 {needle && !shown.length && <li className="muted small">{t("common.no_results")}</li>}

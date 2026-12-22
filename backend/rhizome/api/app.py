@@ -10,7 +10,7 @@ import threading
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterator, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -65,6 +65,9 @@ class InboxRetryBody(BaseModel):
 class RecallBody(BaseModel):
     text: str
     limit: int | None = None
+
+
+TopicScope = Literal["auto", "about", "applicable", "all"]
 
 
 class TopicBody(BaseModel):
@@ -504,16 +507,38 @@ def create_app(settings: Settings | None = None, read_only: bool = False, start_
     @app.get("/topic/{topic_id}/assets", dependencies=A)
     def topic_assets(topic_id: int, role: str | None = None, column: str | None = None,
                      offset: int = Query(0, ge=0), limit: int = Query(150, ge=1, le=500),
+                     scope: TopicScope | None = None, year: int | None = None,
                      s: Session = Depends(db)) -> dict[str, Any]:
         from ..services.views import topic_assets as ta
 
-        out = ta(s, topic_id, role=role, column=column, offset=offset, limit=limit)
+        out = ta(s, topic_id, role=role, column=column, offset=offset, limit=limit, scope=scope, year=year)
         if out is None:
             raise HTTPException(404, _("api.not_found"))
         from ..inference.organise import last_run
 
         out["ai"] = {"enabled": get_settings().inference_backend == "anthropic" and not read_only,
                      "last_run": last_run(s, out["topic"]["key"])}
+        return out
+
+    @app.get("/topic/{topic_id}/overview", dependencies=A)
+    def topic_overview(topic_id: int, scope: TopicScope | None = None, year: int | None = None,
+                       s: Session = Depends(db)) -> dict[str, Any]:
+        from ..services.views import topic_overview as to
+
+        out = to(s, topic_id, scope=scope, year=year)
+        if out is None:
+            raise HTTPException(404, _("api.not_found"))
+        return out
+
+    @app.get("/topic/{topic_id}/papers", dependencies=A)
+    def topic_papers(topic_id: int, having: list[int] = Query(..., min_length=1, max_length=4),
+                     scope: TopicScope | None = None, year: int | None = None,
+                     s: Session = Depends(db)) -> dict[str, Any]:
+        from ..services.views import topic_papers as tp
+
+        out = tp(s, topic_id, having, scope=scope, year=year)
+        if out is None:
+            raise HTTPException(404, _("api.not_found"))
         return out
 
     @app.post("/topic/{topic_id}/organise", dependencies=W)

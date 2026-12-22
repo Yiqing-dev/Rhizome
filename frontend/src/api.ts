@@ -109,20 +109,42 @@ export interface Card extends Hit {
   attrs: Record<string, any>; aliases: { alias: string; lang: string; source: string }[];
   edges: Record<string, EdgeView[]>; edge_counts?: Record<string, number>; created_at: string;
   work?: { openalex_id: string | null; dois: string[]; year: number | null; tier: number } | null;
-  exports?: ExportView[];
+  exports?: ExportView[]; balance?: ClaimBalance;
 }
+export interface SidePaper { work_id: number; paper: string; year: number | null; strength: string | null }
+/** One paper for or against a claim. `states` is the opposing claim it makes, if it makes one. */
+export interface BalancePaper extends SidePaper {
+  edge_id: number; status: string; work_key: string; evidence: string | null; inferred: boolean; logic_jump: boolean;
+  evidence_type: string | null; boundary: string | null; states: number | null;
+}
+export interface ClaimBalance { supports: BalancePaper[]; contradicts: BalancePaper[]; opposing: Hit[] }
 export interface GraphView {
-  nodes: { id: number; key: string; type: EntityType; name: string; status: string }[];
+  center: number;
+  /** `hop`: steps from the centre; `links`: how many of the centre's neighbours the node is linked to. */
+  nodes: { id: number; key: string; type: EntityType; name: string; status: string; year: number | null; hop: number; links: number }[];
   edges: { id: number; src: number; dst: number; type: string; status: string }[];
   total_nodes: number; offset: number; has_more: boolean;
 }
 export interface TopicMap {
-  nodes: { id: number; key: string; name: string; status: string; counts: Record<string, number>; size: number; community: number | null }[];
-  edges: { src: number; dst: number; status: string }[]; total_topics: number;
+  nodes: { id: number; key: string; name: string; status: string; counts: Record<string, number>; size: number; family: number | null }[];
+  edges: { src: number; dst: number; status: string }[]; shared: { a: number; b: number; papers: number }[]; total_topics: number;
   ai?: { enabled: boolean; last_run: OrganiseRun | null };
 }
-export interface TopicItem extends Hit { roles: string[]; works: number; contested: boolean; year: number | null }
+export interface TopicItem extends Hit { roles: string[]; works: number; contested: boolean; year: number | null; supports?: number; contradicts?: number }
+/** Papers about the topic, papers it only applies to, or both. "auto" asks for "about" when there are any. */
+export type TopicScope = "about" | "applicable" | "all";
+export interface Disagreement { claim: Hit; opposing: Hit | null; for: SidePaper[]; against: SidePaper[] }
+export interface TopicOverview {
+  scope: TopicScope; year: number | null; papers: Record<TopicScope, number>;
+  timeline: { year: number; about: number; applicable: number }[]; undated: Record<"about" | "applicable", number>;
+  matrix: {
+    methods: { id: number; name: string; papers: number }[]; datasets: { id: number; name: string; papers: number }[];
+    cells: { method: number; dataset: number; papers: number }[]; total_methods: number; total_datasets: number;
+  };
+  disagreements: Disagreement[];
+}
 export interface TopicPage {
+  scope: TopicScope;
   topic: Hit & { attrs: Record<string, any> }; children: Hit[]; parents: Hit[]; subtree_size: number;
   columns: Record<"dataset" | "method" | "idea" | "claim" | "work", TopicItem[]>;
   totals: Record<"dataset" | "method" | "idea" | "claim" | "work", number>; limit: number;
@@ -198,11 +220,17 @@ export const api = {
   stats: () => req<Stats>("GET", "/stats"),
   search: (q: string, f: Record<string, unknown> = {}) =>
     req<{ results: Hit[]; has_more?: boolean; total?: number; offset?: number }>("GET", "/search", undefined, { q, ...f }),
-  entity: (id: number) => req<Card>("GET", `/entity/${id}`),
+  /** `touch` false: a preview, which does not count as having looked at the item. */
+  entity: (id: number, touch = true) => req<Card>("GET", `/entity/${id}`, undefined, touch ? {} : { touch: false }),
   neighbors: (id: number, hops = 1, offset = 0) => req<GraphView>("GET", `/entity/${id}/neighbors`, undefined, { hops, offset }),
   related: (id: number) => req<{ related: any[] }>("GET", `/entity/${id}/related`),
-  topicAssets: (id: number, role?: string, column?: string, offset = 0) =>
-    req<TopicPage>("GET", `/topic/${id}/assets`, undefined, { role, column, offset: offset || undefined }),
+  topicAssets: (id: number, scope: TopicScope | "auto", year: number | null, role?: string, column?: string, offset = 0) =>
+    req<TopicPage>("GET", `/topic/${id}/assets`, undefined, { scope, year: year ?? undefined, role, column, offset: offset || undefined }),
+  topicOverview: (id: number, scope: TopicScope | "auto", year: number | null) =>
+    req<TopicOverview>("GET", `/topic/${id}/overview`, undefined, { scope, year: year ?? undefined }),
+  topicPapers: (id: number, having: number[], scope: TopicScope, year: number | null) =>
+    req<{ papers: { id: number; name: string; year: number | null; roles: Record<string, string[]> }[]; total: number }>(
+      "GET", `/topic/${id}/papers?${having.map((h) => `having=${h}`).join("&")}`, undefined, { scope, year: year ?? undefined }),
   entityEdges: (id: number, type: string, offset: number, limit = 100) =>
     req<{ edges: EdgeView[]; total: number }>("GET", `/entity/${id}/edges`, undefined, { type, offset, limit }),
   topicMap: (includeCandidates = false) => req<TopicMap>("GET", "/topic-map", undefined, { include_candidates: includeCandidates }),

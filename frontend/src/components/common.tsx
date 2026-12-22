@@ -3,7 +3,6 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { errorText, type EntityType, type Hit, type Source } from "../api";
 import { href } from "../router";
-import { EDGE_TYPES, ENTITY_TYPES } from "./colors";
 import { LeafIcon } from "./icons";
 import { Skeleton, type SkeletonKind } from "./Skeleton";
 
@@ -91,24 +90,8 @@ export function EmptyState({ title, hint, icon, children }: { title: string; hin
   );
 }
 
-/** Colour legend for graph views: node types and edge types that actually occur. */
-export function Legend({ nodeTypes, edgeTypes }: { nodeTypes?: Iterable<string>; edgeTypes?: Iterable<string> }) {
-  const { t } = useTranslation();
-  const nodes = ENTITY_TYPES.filter((x) => !nodeTypes || new Set(nodeTypes).has(x));
-  const edges = EDGE_TYPES.filter((x) => !edgeTypes || new Set(edgeTypes).has(x));
-  return (
-    <div className="legend">
-      {nodes.map((n) => (
-        <span key={n} className={`t-${n}`}><i className="node" style={{ background: `var(--c-${n})` }} />{t(`type.${n}`)}</span>
-      ))}
-      {edges.map((e) => (
-        <span key={e}><i style={{ background: edgeToken(e) }} />{t(`edge.${e}`)}</span>
-      ))}
-    </div>
-  );
-}
-
-function edgeToken(e: string): string {
+/** The colour of a link type, as a CSS value. */
+export function edgeToken(e: string): string {
   const map: Record<string, string> = {
     about: "var(--c-topic)", applicable_to: "var(--c-topic)", proposes: "var(--c-idea)", uses: "var(--c-dataset)",
     produces: "var(--c-dataset)", evaluates: "var(--c-method)", supports: "var(--ok)", contradicts: "var(--err)",
@@ -117,5 +100,3 @@ function edgeToken(e: string): string {
   };
   return map[e] ?? "var(--line-strong)";
 }
-
-export { edgeToken };

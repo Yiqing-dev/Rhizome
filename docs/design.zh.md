@@ -317,9 +317,10 @@ RXF 里的 user\_insights，也就是你在讨论中说出的判断和联想，�
 
 | 视图 | 内容 | 渲染方式 |
 | --- | --- | --- |
-| 主题全景 | 主题 DAG、每个主题按角色分类的资产计数、社区划分 | sigma.js（WebGL）；只画主题层，由服务端聚合 |
-| 主题页 | 某个主题子树下的全部资产，按角色分栏（数据 / 方法 / 思路 / 论断 / 论文），有争议的论断置顶，可以按物种、模态、年份筛选 | 列表 + 局部小图 |
-| 局部图 | 任一节点 1–2 跳以内的邻域，边按类型着色，可以分页展开 | Cytoscape.js |
+| 主题全景 | 主题 DAG（上下位主题排成一个家族块）、每个主题按类型的计数、主题之间的共同论文 | SVG，确定性布局；只画主题层，由服务端聚合 |
+| 主题页 | 某个主题子树下的全部资产，按角色分栏（数据 / 方法 / 思路 / 论断 / 论文），有争议的论断置顶；区分“研究它”和“可用于它”的论文，可以按年份、角色筛选 | 年份柱图、方法 × 数据表、分歧对照、分栏列表 |
+| 局部图 | 任一节点 2 跳以内的邻域，从左到右三列，按类型分组，点击预览 | HTML + SVG |
+| 论断页 | 支持与反驳的论文左右对照，带年份、证据强度和适用范围 | HTML |
 | 论文卡片 | 三句话速览、资产清单、你的观点、逻辑链要点，以及导出文档原文 | 页面 |
 | 资产卡片 | 数据集或方法的属性，所有关联论文按边类型分组 | 页面 |
 | 审核队列 | 规范化和回溯标注的待审项 | 键盘操作界面 |
@@ -338,7 +339,9 @@ RXF 里的 user\_insights，也就是你在讨论中说出的判断和联想，�
 | `GET /search` | 混合检索，支持上一章列出的所有筛选条件 |
 | `GET /entity/{id}` | 获取论文卡片或资产卡片 |
 | `GET /entity/{id}/neighbors` | 获取局部图，参数为跳数、边类型、分页 |
-| `GET /topic/{id}/assets` | 获取主题子树下的资产，可按角色筛选 |
+| `GET /topic/{id}/assets` | 获取主题子树下的资产，可按角色、论文范围（`scope`：about / applicable / all / auto）和年份筛选 |
+| `GET /topic/{id}/overview` | 主题页的图表数据：每年论文数、方法 × 数据、分歧；同样接受 `scope` 和 `year` |
+| `GET /topic/{id}/papers` | 同时含有给定条目（`having`，可重复）的论文，即表格里一个数字背后的论文 |
 | `GET /topic-map` | 获取主题全景的聚合数据 |
 | `POST /topic` | 新建主题，同时触发回溯重标注任务 |
 | `GET /review`、`POST /decision` | 审核队列，以及写入人工决定 |
@@ -403,7 +406,7 @@ RXF 里的 user\_insights，也就是你在讨论中说出的判断和联想，�
 | 本地小 LLM（可选） | Qwen3.5-2B，Q4\_K\_M 量化的 GGUF，约 1.3 GB | 用 llama.cpp 运行，开启 JSON schema 约束解码；只负责上下位判定、about / applicable\_to 分类和补题 |
 | 图算法 | graspologic（Leiden 算法） | 社区划分，在夜间批任务里运行；MIT 许可。不用 igraph 和 leidenalg，因为它们是 GPL 许可 |
 | 外部数据源 | OpenAlex、Unpaywall、Europe PMC、NCBI E-utilities、GitHub API | 元数据、引用、开放获取全文、accession 校验 |
-| 前端 | React + sigma.js + Cytoscape.js + react-i18next | WebGL 全景、局部图、中英双语 |
+| 前端 | React + react-i18next | 全景和局部图用 SVG 直接画、中英双语 |
 | 桌面外壳 | Tauri + Python sidecar（PyInstaller 打包） | 生成 Windows NSIS 安装包 |
 | MCP | Python MCP SDK | 对 REST API 的薄封装，以本地 stdio 方式接入 Claude Desktop |
 | 复习调度 | FSRS（py-fsrs） |  |

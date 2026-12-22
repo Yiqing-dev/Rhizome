@@ -8,13 +8,14 @@ from __future__ import annotations
 import logging
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta
+from itertools import combinations
 from typing import Any
 
 from sqlalchemy import case, func, literal, select
 from sqlalchemy.orm import Session
 
 from .. import rawstore
-from ..db.models import Edge, Entity, EntityAlias, Extraction, ReviewItem, Work, utcnow
+from ..db.models import ASSET_TYPES, Edge, Entity, EntityAlias, Extraction, ReviewItem, Work, utcnow
 from .recall import touch
 from .search import SOURCE_EDGE_TYPES, source_works, summarize, topic_subtree
 
@@ -97,9 +98,59 @@ def entity_card(s: Session, entity_id: int, touch_access: bool = True) -> dict[s
                 "reader": (ex.meta or {}).get("reader"),
             })
         card["exports"] = exports
+    elif e.type == "claim":
+        card["balance"] = claim_balance(s, e)
     if touch_access:
         touch(s, e.key)
     return card
+
+
+STRENGTHS = {"strong": 0, "medium": 1, "weak": 2}
+
+
+def claim_balance(s: Session, claim: Entity) -> dict[str, Any]:
+    """The papers for and against a claim, each with its year, evidence, strength and stated limits,
+    and the claims a human said contradict it. A paper against it names the opposing claim it
+    states (``states``), when there is one."""
+    opposing = _opposing_claims(s, [claim]).get(claim.id, [])
+    rows = s.execute(select(Edge, Entity, Work.year).join(Entity, Entity.id == Edge.src)
+                     .outerjoin(Work, Work.entity_id == Entity.id)
+                     .where(Edge.dst == claim.id, Edge.type.in_(("supports", "contradicts")), Entity.type == "work",
+                            Entity.status != "rejected")).all()
+    stated: dict[int, int] = {}
+    if opposing:
+        for ed in s.execute(select(Edge).where(Edge.dst.in_([c.id for c in opposing]), Edge.type == "supports",
+                                               Edge.status != "rejected").order_by(Edge.id.desc())).scalars():
+            if not (ed.attrs or {}).get("via"):
+                stated[ed.src] = ed.dst
+    rows.sort(key=lambda r: (r[0].status == "rejected", STRENGTHS.get((r[0].attrs or {}).get("strength"), 3),
+                             -(r[2] or 0), r[0].id))
+    out: dict[str, Any] = {"supports": [], "contradicts": [], "opposing": [summarize(c) for c in opposing]}
+    for ed, w, year in rows:
+        a = ed.attrs or {}
+        out[ed.type].append({
+            "edge_id": ed.id, "status": ed.status, "work_id": w.id, "work_key": w.key, "paper": w.canonical_name,
+            "year": year, "evidence": ed.evidence, "inferred": bool(a.get("via")), "logic_jump": bool(a.get("logic_jump")),
+            **{k: a.get(k) for k in ("evidence_type", "strength", "boundary")},
+            "states": stated.get(w.id) if ed.type == "contradicts" else None})
+    return out
+
+
+def _opposing_claims(s: Session, claims: list[Entity]) -> dict[int, list[Entity]]:
+    """claim id -> the claims a human said contradict it (merges since then are followed)."""
+    from ..pipeline.graph import Graph
+
+    g = Graph(s)
+    mine = {c.id for c in claims}
+    out: dict[int, list[Entity]] = defaultdict(list)
+    for pair in g.contradict_pairs():
+        ends = [g.by_key(g.resolve_key(k)) for k in pair]
+        if len(ends) != 2 or None in ends or ends[0].id == ends[1].id or "rejected" in (ends[0].status, ends[1].status):
+            continue
+        for a, b in (ends, ends[::-1]):
+            if a.id in mine and b not in out[a.id]:
+                out[a.id].append(b)
+    return out
 
 
 HUB_TYPES = ("organism", "modality")
@@ -126,8 +177,12 @@ def neighbors(s: Session, entity_id: int, hops: int = 1, edge_types: list[str] |
               limit: int = MAX_ELEMENTS, offset: int = 0, include_rejected: bool = False) -> dict[str, Any]:
     """The local graph, paged in SQL: node ids of one or two hops are a subquery (never a Python
     list bound into IN, which Windows SQLite caps), hubs (organism, modality: everything is two
-    hops away through them) are not expanded, and only the edges among the page's nodes are read."""
-    from sqlalchemy import union
+    hops away through them) are not expanded, and only the edges among the page's nodes are read.
+
+    The page keeps the most relevant nodes: direct neighbours first, then those that share the most
+    of them with the centre (``links``), newer papers first among equals. A third of it is kept for
+    the second hop: a method in 2,000 papers still shows what it is used with."""
+    from sqlalchemy import union_all
 
     hops = max(1, min(hops, 2))
 
@@ -139,30 +194,43 @@ def neighbors(s: Session, entity_id: int, hops: int = 1, edge_types: list[str] |
         return q
 
     def adjacent(frontier):
-        return union(edge_filter(select(Edge.dst.label("id")).where(Edge.src.in_(frontier))),
-                     edge_filter(select(Edge.src.label("id")).where(Edge.dst.in_(frontier))))
+        return union_all(edge_filter(select(Edge.dst.label("id"), Edge.src.label("via")).where(Edge.src.in_(frontier))),
+                         edge_filter(select(Edge.src.label("id"), Edge.dst.label("via")).where(Edge.dst.in_(frontier))))
 
     hop1 = adjacent(select(literal(entity_id))).subquery("hop1")
-    reach = select(hop1.c.id)
+    reach = select(hop1.c.id, literal(1).label("hop"), literal(0).label("links")).group_by(hop1.c.id)
     if hops == 2:
-        expand = (select(hop1.c.id).join(Entity, Entity.id == hop1.c.id)
-                  .where(Entity.type.notin_(HUB_TYPES), hop1.c.id != entity_id))
+        expand = select(hop1.c.id).join(Entity, Entity.id == hop1.c.id).where(
+            Entity.type.notin_(HUB_TYPES), hop1.c.id != entity_id)
+        if not include_rejected:  # nothing is reached through a rejected entity
+            expand = expand.where(Entity.status != "rejected")
         hop2 = adjacent(expand).subquery("hop2")
-        reach = union(select(hop1.c.id), select(hop2.c.id))
-    nodes_sq = reach.subquery("reach")
-    ids_q = select(nodes_sq.c.id).distinct().where(nodes_sq.c.id != entity_id)
+        reach = union_all(reach, select(hop2.c.id, literal(2), func.count(func.distinct(hop2.c.via)))
+                          .where(hop2.c.id.notin_(select(hop1.c.id))).group_by(hop2.c.id))
+    r = reach.subquery("reach")
+    ids_q = (select(r.c.id, r.c.hop, r.c.links).join(Entity, Entity.id == r.c.id)
+             .outerjoin(Work, Work.entity_id == r.c.id).where(r.c.id != entity_id))
     if not include_rejected:  # rejected assets (hallucinated, wrong) stay out of the graph view
-        ids_q = ids_q.join(Entity, Entity.id == nodes_sq.c.id).where(Entity.status != "rejected")
+        ids_q = ids_q.where(Entity.status != "rejected")
     total = s.execute(select(func.count()).select_from(ids_q.subquery())).scalar_one() + 1
     budget = max(1, limit // 2)
-    page_ids = [entity_id] + list(s.execute(ids_q.order_by(nodes_sq.c.id).offset(offset).limit(budget - 1)).scalars())
-    ents = {e.id: e for e in s.execute(select(Entity).where(Entity.id.in_(page_ids))).scalars()}
-    page_edges = list(s.execute(edge_filter(select(Edge).where(Edge.src.in_(page_ids), Edge.dst.in_(page_ids)))
-                                .order_by(Edge.id).limit(limit)).scalars())
+    best = (r.c.links.desc(), func.coalesce(Work.year, 0).desc(), r.c.id)
+    ranked = ids_q.add_columns(func.row_number().over(partition_by=r.c.hop, order_by=best).label("nth")).subquery("ranked")
+    tier = case(((ranked.c.hop == 1) & (ranked.c.nth <= max(1, budget * 2 // 3)), 0), (ranked.c.hop == 2, 1), else_=2)
+    page = s.execute(select(ranked.c.id, ranked.c.hop, ranked.c.links).order_by(tier, ranked.c.nth)
+                     .offset(offset).limit(budget - 1)).all()
+    place = {entity_id: (0, 0), **{i: (hop, links) for i, hop, links in page}}
+    ents = {e.id: e for e in s.execute(select(Entity).where(Entity.id.in_(place))).scalars()}
+    years = dict(s.execute(select(Work.entity_id, Work.year).where(Work.entity_id.in_(place))).all())
+    # links of the centre are never the ones cut
+    page_edges = list(s.execute(edge_filter(select(Edge).where(Edge.src.in_(place), Edge.dst.in_(place)))
+                                .order_by(case(((Edge.src == entity_id) | (Edge.dst == entity_id), 0), else_=1), Edge.id)
+                                .limit(limit * 2)).scalars())
     return {
         "center": entity_id,
         "nodes": [{"id": i, "key": ents[i].key, "type": ents[i].type, "name": ents[i].canonical_name,
-                   "status": ents[i].status} for i in page_ids if i in ents],
+                   "status": ents[i].status, "year": years.get(i), "hop": hop, "links": links}
+                  for i, (hop, links) in place.items() if i in ents],
         "edges": [{"id": ed.id, "src": ed.src, "dst": ed.dst, "type": ed.type, "status": ed.status}
                   for ed in page_edges if ed.src in ents and ed.dst in ents],
         "total_nodes": total, "offset": offset, "has_more": offset + budget < total,
@@ -173,34 +241,68 @@ PER_COLUMN = 150
 TOPIC_COLUMNS = ("dataset", "method", "idea", "claim", "work")
 
 
-def _topic_members(sub_ids: list[int]):
+TOPIC_SCOPES = ("about", "applicable", "all")
+
+
+def _topic_works(sub_ids: list[int], scope: str = "all", year: int | None = None):
+    """Ids of the papers on a topic subtree: ``about`` it, only ``applicable`` to it (nothing in the
+    paper says it is about the topic), or both."""
+    def linked(*types: str):
+        return select(Edge.src).join(Entity, Entity.id == Edge.src).where(
+            Edge.dst.in_(sub_ids), Edge.type.in_(types), Edge.status != "rejected",
+            Entity.type == "work", Entity.status != "rejected")
+
+    if scope == "about":
+        q = linked("about")
+    elif scope == "applicable":
+        q = linked("applicable_to").where(Edge.src.notin_(linked("about")))
+    else:
+        q = linked("about", "applicable_to")
+    if year is not None:
+        q = q.where(Edge.src.in_(select(Work.entity_id).where(Work.year == year)))
+    return q
+
+
+def _topic_members(sub_ids: list[int], scope: str = "all", year: int | None = None):
     """(entity id, role, via work) rows for a topic subtree, as a SQL subquery: entities linked to
     the topic directly, and assets of the papers on the topic. Never materialised as a Python id
     list (a broad topic has tens of thousands of members: SQLite caps bound variables)."""
-    from sqlalchemy import literal, union_all
+    from sqlalchemy import union_all
 
+    types = {"about": ("about",), "applicable": ("applicable_to",)}.get(scope, ("about", "applicable_to"))
+    works = _topic_works(sub_ids, scope, year)
     direct = select(Edge.src.label("eid"), Edge.type.label("role"), literal(None).label("via")).where(
-        Edge.dst.in_(sub_ids), Edge.type.in_(("about", "applicable_to")), Edge.status != "rejected")
-    works = (select(Edge.src).join(Entity, Entity.id == Edge.src)
-             .where(Edge.dst.in_(sub_ids), Edge.type.in_(("about", "applicable_to")), Edge.status != "rejected",
-                    Entity.type == "work"))
+        Edge.dst.in_(sub_ids), Edge.type.in_(types), Edge.status != "rejected")
+    if year is not None:  # an asset has no year of its own: only what the papers of that year brought
+        direct = direct.where(Edge.src.in_(works))
+    elif scope == "applicable":
+        direct = direct.where(Edge.src.notin_(_topic_works(sub_ids, "about")))
     via = select(Edge.dst.label("eid"), Edge.type.label("role"), Edge.src.label("via")).where(
         Edge.src.in_(works), Edge.type.in_(SOURCE_EDGE_TYPES), Edge.status != "rejected")
     return union_all(direct, via).subquery()
 
 
+def _resolve_scope(s: Session, sub_ids: list[int], scope: str | None) -> str:
+    """``auto``: the papers about the topic when there are any, else everything linked to it."""
+    if scope == "auto":
+        return "about" if s.execute(_topic_works(sub_ids, "about").limit(1)).first() else "all"
+    return scope if scope in TOPIC_SCOPES else "all"
+
+
 def topic_assets(s: Session, topic_id: int, role: str | None = None, column: str | None = None,
-                 offset: int = 0, limit: int = PER_COLUMN) -> dict[str, Any] | None:
+                 offset: int = 0, limit: int = PER_COLUMN, scope: str | None = None,
+                 year: int | None = None) -> dict[str, Any] | None:
     """Topic page: data / methods / ideas / claims / papers under a topic subtree, aggregated in
     SQL; each column returns at most ``limit`` items plus its total (``column`` + ``offset`` page
-    one column)."""
+    one column). ``scope`` and ``year`` narrow it to some of the topic's papers."""
     from sqlalchemy import and_, case, distinct, exists
 
     topic = s.get(Entity, topic_id)
     if topic is None or topic.type != "topic":
         return None
     sub = topic_subtree(s, topic_id)
-    m = _topic_members(sub)
+    scope = _resolve_scope(s, sub, scope)
+    m = _topic_members(sub, scope, year)
     roles = func.group_concat(distinct(m.c.role)).label("roles")
     nworks = func.count(distinct(m.c.via)).label("works")
     agg = select(m.c.eid, roles, nworks).group_by(m.c.eid)
@@ -226,6 +328,16 @@ def topic_assets(s: Session, topic_id: int, role: str | None = None, column: str
             item.update(roles=sorted((rs or "").split(",")) if rs else [],
                         works=works or (1 if e.type == "work" else 0), contested=bool(is_contested), year=year)
             columns[col].append(item)
+    if columns["claim"]:  # how many papers in the library speak for and against each
+        sides: dict[int, Counter] = defaultdict(Counter)
+        for dst, etype, n in s.execute(
+                select(Edge.dst, Edge.type, func.count()).join(Entity, Entity.id == Edge.src)
+                .where(Edge.dst.in_([c["id"] for c in columns["claim"]]), Edge.type.in_(("supports", "contradicts")),
+                       Edge.status != "rejected", Entity.type == "work", Entity.status != "rejected")
+                .group_by(Edge.dst, Edge.type)).all():
+            sides[dst][etype] = n
+        for c in columns["claim"]:
+            c["supports"], c["contradicts"] = sides[c["id"]]["supports"], sides[c["id"]]["contradicts"]
     children = s.execute(select(Entity).join(Edge, Edge.src == Entity.id).where(
         Edge.dst == topic_id, Edge.type == "is_a", Edge.status != "rejected")).scalars().all()
     parents = s.execute(select(Entity).join(Edge, Edge.dst == Entity.id).where(
@@ -233,30 +345,162 @@ def topic_assets(s: Session, topic_id: int, role: str | None = None, column: str
     touch(s, topic.key)
     return {"topic": {**summarize(topic), "attrs": topic.attrs or {}},
             "children": [summarize(c) for c in children], "parents": [summarize(p) for p in parents],
-            "subtree_size": len(sub), "columns": columns,
+            "subtree_size": len(sub), "scope": scope, "columns": columns,
             "totals": {c: int(totals.get(c, 0)) for c in TOPIC_COLUMNS}, "limit": limit}
 
 
+MATRIX_SIZE = 12
+METHOD_ROLES = ("proposes", "uses", "evaluates")
+DATASET_ROLES = ("uses", "produces")
+
+
+def topic_overview(s: Session, topic_id: int, scope: str | None = None, year: int | None = None) -> dict[str, Any] | None:
+    """The figures of a topic page: papers per year (about the topic / only applicable to it), which
+    methods and datasets occur in the same papers, and the claims under it that papers disagree on.
+    ``year`` narrows everything but the timeline, which is what the year is picked from."""
+    topic = s.get(Entity, topic_id)
+    if topic is None or topic.type != "topic":
+        return None
+    sub = topic_subtree(s, topic_id)
+    scope = _resolve_scope(s, sub, scope)
+    years: dict[int | None, Counter] = defaultdict(Counter)
+    for kind in ("about", "applicable"):
+        for y, n in s.execute(select(Work.year, func.count()).where(Work.entity_id.in_(_topic_works(sub, kind)))
+                              .group_by(Work.year)).all():
+            years[y][kind] += n
+    papers = {k: sum(c[k] for y, c in years.items() if year in (None, y)) for k in ("about", "applicable")}
+    undated = years.pop(None, Counter())
+    works = _topic_works(sub, scope, year)
+    return {
+        "scope": scope, "year": year, "papers": {**papers, "all": sum(papers.values())},
+        "timeline": [{"year": y, "about": years[y]["about"], "applicable": years[y]["applicable"]} for y in sorted(years)],
+        "undated": {k: undated[k] for k in ("about", "applicable")},
+        "matrix": _method_dataset(s, works), "disagreements": _disagreements(s, works),
+    }
+
+
+def _method_dataset(s: Session, works) -> dict[str, Any]:
+    """How many of the papers have both a method and a dataset. It says what was seen together, not
+    that the method was run on that data: exports do not link the two."""
+    roles = {"method": METHOD_ROLES, "dataset": DATASET_ROLES}
+    names: dict[int, str] = {}
+    papers: dict[str, dict[int, set[int]]] = {"method": defaultdict(set), "dataset": defaultdict(set)}
+    # counted here: with the asset's type in the WHERE clause SQLite starts from every method and
+    # tries it against every paper
+    for w, a, role, kind, name in s.execute(
+            select(Edge.src, Edge.dst, Edge.type, Entity.type, Entity.canonical_name).join(Entity, Entity.id == Edge.dst)
+            .where(Edge.src.in_(works), Edge.status != "rejected", Entity.status != "rejected")).all():
+        if role in roles.get(kind, ()):
+            names[a] = name
+            papers[kind][a].add(w)
+
+    def top(kind: str) -> list[int]:
+        return sorted(papers[kind], key=lambda i: (-len(papers[kind][i]), names[i]))[:MATRIX_SIZE]
+
+    methods, datasets = top("method"), top("dataset")
+    cells = [{"method": m, "dataset": d, "papers": n} for m in methods for d in datasets
+             if (n := len(papers["method"][m] & papers["dataset"][d]))]
+    return {"methods": [{"id": i, "name": names[i], "papers": len(papers["method"][i])} for i in methods],
+            "datasets": [{"id": i, "name": names[i], "papers": len(papers["dataset"][i])} for i in datasets],
+            "cells": cells, "total_methods": len(papers["method"]), "total_datasets": len(papers["dataset"])}
+
+
+MAX_DISAGREEMENTS = 20
+
+
+def _disagreements(s: Session, works) -> list[dict[str, Any]]:
+    """Claims these papers state that others contradict. Each entry has the claim, the opposing
+    claim when there is one, and the strength of the evidence of every paper on each side."""
+    stances = ("supports", "contradicts")
+    contested = select(Edge.dst).where(Edge.type == "contradicts", Edge.status != "rejected")
+    claims = {c.id: c for c in s.execute(
+        select(Entity).where(Entity.type == "claim", Entity.status != "rejected", Entity.id.in_(contested),
+                             Entity.id.in_(select(Edge.dst).where(Edge.src.in_(works), Edge.status != "rejected",
+                                                                  Edge.type.in_(stances))))
+        .order_by(Entity.id)).scalars()}
+    if not claims:
+        return []
+    opposing = _opposing_claims(s, list(claims.values()))
+    others = {o.id: o for found in opposing.values() for o in found}
+    # one read for every claim: a broad topic has hundreds of contested ones
+    papers: dict[tuple[int, str], list[dict[str, Any]]] = defaultdict(list)
+    for dst, etype, a, wid, name, year in s.execute(
+            select(Edge.dst, Edge.type, Edge.attrs, Entity.id, Entity.canonical_name, Work.year)
+            .join(Entity, Entity.id == Edge.src).outerjoin(Work, Work.entity_id == Entity.id)
+            .where(Edge.type.in_(stances), Edge.status != "rejected", Entity.type == "work", Entity.status != "rejected",
+                   Edge.dst.in_(contested) | Edge.dst.in_(others))).all():
+        if dst in claims or dst in others:
+            papers[dst, etype].append({"work_id": wid, "paper": name, "year": year,
+                                       "strength": (a or {}).get("strength"), "via": (a or {}).get("via")})
+
+    def together(*parts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        found = {x["work_id"]: {k: x[k] for k in ("work_id", "paper", "year", "strength")} for p in parts for x in p}
+        return sorted(found.values(), key=lambda x: (STRENGTHS.get(x["strength"], 3), -(x["year"] or 0), x["work_id"]))
+
+    def direct(claim_id: int) -> list[dict[str, Any]]:
+        # a paper that argues against a claim without stating the opposing one
+        return [x for x in papers[claim_id, "contradicts"] if x["via"] != "contradiction"]
+
+    out, seen = [], set()
+    for c in claims.values():
+        if not opposing.get(c.id):
+            out.append({"claim": summarize(c), "opposing": None, "for": together(papers[c.id, "supports"]),
+                        "against": together(papers[c.id, "contradicts"])})
+        for o in opposing.get(c.id, []):
+            if frozenset((c.id, o.id)) in seen:
+                continue
+            seen.add(frozenset((c.id, o.id)))
+            out.append({"claim": summarize(c), "opposing": summarize(o),
+                        "for": together(papers[c.id, "supports"], direct(o.id)),
+                        "against": together(papers[o.id, "supports"], direct(c.id))})
+    # most evenly argued first, then the most papers
+    out.sort(key=lambda d: (-min(len(d["for"]), len(d["against"])), -len(d["for"]) - len(d["against"])))
+    return out[:MAX_DISAGREEMENTS]
+
+
+def topic_papers(s: Session, topic_id: int, having: list[int], scope: str | None = None,
+                 year: int | None = None, limit: int = 50) -> dict[str, Any] | None:
+    """The topic's papers that have every one of the given assets, with what each does with them
+    (the papers behind one cell of the method and dataset table)."""
+    topic = s.get(Entity, topic_id)
+    if topic is None or topic.type != "topic":
+        return None
+    sub = topic_subtree(s, topic_id)
+    q = (select(Entity, Work.year).outerjoin(Work, Work.entity_id == Entity.id)
+         .where(Entity.id.in_(_topic_works(sub, _resolve_scope(s, sub, scope), year))))
+    for i in having:
+        q = q.where(Entity.id.in_(select(Edge.src).where(Edge.dst == i, Edge.status != "rejected",
+                                                         Edge.type.in_(SOURCE_EDGE_TYPES))))
+    total = s.execute(select(func.count()).select_from(q.subquery())).scalar_one()
+    rows = s.execute(q.order_by(func.coalesce(Work.year, 0).desc(), Entity.canonical_name).limit(limit)).all()
+    roles: dict[int, dict[int, list[str]]] = defaultdict(lambda: defaultdict(list))
+    for src, dst, etype in s.execute(select(Edge.src, Edge.dst, Edge.type).where(
+            Edge.src.in_([e.id for e, _ in rows]), Edge.dst.in_(having), Edge.status != "rejected",
+            Edge.type.in_(SOURCE_EDGE_TYPES)).order_by(Edge.type)).all():
+        roles[src][dst].append(etype)
+    return {"papers": [{"id": e.id, "name": e.canonical_name, "year": y, "roles": {str(k): v for k, v in roles[e.id].items()}}
+                       for e, y in rows], "total": total}
+
+
+SHARED_MIN = 2     # papers two topics must share to be linked on the map
+SHARED_PER_TOPIC = 3
+
+
 def topic_map(s: Session, include_candidates: bool = False) -> dict[str, Any]:
-    """Topic layer only, aggregated on the server."""
-    q = select(Entity).where(Entity.type == "topic")
+    """Topic layer only, aggregated on the server: what the papers about each topic and its
+    sub-topics bring (``counts``), the is_a edges, and the topics that share papers."""
+    q = select(Entity).where(Entity.type == "topic", Entity.status != "rejected")
     if not include_candidates:
         q = q.where(Entity.status == "active")
     topics = {t.id: t for t in s.execute(q).scalars()}
-    counts: dict[int, Counter] = defaultdict(Counter)
-    if topics:
-        rows = s.execute(select(Edge.dst, Entity.type, func.count()).join(Entity, Entity.id == Edge.src)
-                         .where(Edge.dst.in_(topics), Edge.type.in_(("about", "applicable_to")),
-                                Edge.status != "rejected")
-                         .group_by(Edge.dst, Entity.type)).all()
-        for dst, etype, n in rows:
-            counts[dst][etype] += n
-    ranked = sorted(topics, key=lambda t: -sum(counts[t].values()))[:MAX_ELEMENTS - 50]
+    counts = _subtree_counts(s) if topics else {}
+    size = {t: counts[t]["work"] + counts[t]["applicable"] if t in counts else 0 for t in topics}
+    ranked = sorted(topics, key=lambda t: (-size[t], topics[t].canonical_name))[:MAX_ELEMENTS - 50]
     keep = set(ranked)
-    # colour = family: the connected component of the is_a forest among the drawn topics, numbered
-    # by size; a topic with no parent or child stays uncoloured (null). This needs no nightly run
-    # and matches what the organiser builds, unlike the whole-graph communities, which collapse
-    # into one blob once papers share assets.
+    # family: the connected component of the is_a forest among the drawn topics, numbered by size; a
+    # topic with no parent or child has none. This needs no nightly run and matches what the
+    # organiser builds, unlike the whole-graph communities, which collapse into one blob once
+    # papers share assets.
     is_a = list(s.execute(select(Edge).where(Edge.type == "is_a", Edge.src.in_(keep), Edge.dst.in_(keep),
                                            Edge.status != "rejected")).scalars())
     parent = {t: t for t in keep}
@@ -275,10 +519,63 @@ def topic_map(s: Session, include_candidates: bool = False) -> dict[str, Any]:
     sizes = Counter(comp.values())
     order = {c: i for i, (c, n) in enumerate(sizes.most_common()) if n >= 2}
     nodes = [{"id": t, "key": topics[t].key, "name": topics[t].canonical_name, "status": topics[t].status,
-              "counts": dict(counts[t]), "size": sum(counts[t].values()), "community": order.get(comp[t])}
-             for t in ranked]
+              "counts": {c: counts[t][c] for c in ("work", "applicable", "dataset", "method", "idea", "claim")}
+              if t in counts else {}, "size": size[t], "family": order.get(comp[t])} for t in ranked]
     edges = [{"src": ed.src, "dst": ed.dst, "status": ed.status} for ed in is_a]
-    return {"nodes": nodes, "edges": edges, "total_topics": len(topics)}
+    return {"nodes": nodes, "edges": edges, "shared": _shared_papers(s, keep, is_a), "total_topics": len(topics)}
+
+
+def _subtree_counts(s: Session) -> dict[int, Counter]:
+    """topic id -> papers about it or its sub-topics, papers it only applies to, and the distinct
+    assets of the papers about it. Counted here, not in SQL: a paper or an asset counts once per
+    topic however many sub-topics it comes through."""
+    children: dict[int, list[int]] = defaultdict(list)
+    for child, parent in s.execute(select(Edge.src, Edge.dst).where(Edge.type == "is_a", Edge.status != "rejected")).all():
+        children[parent].append(child)
+    works: dict[str, dict[int, set[int]]] = {"about": defaultdict(set), "applicable_to": defaultdict(set)}
+    alive = select(Entity.id).where(Entity.type == "work", Entity.status != "rejected")
+    for w, topic, etype in s.execute(select(Edge.src, Edge.dst, Edge.type).where(
+            Edge.type.in_(tuple(works)), Edge.status != "rejected", Edge.src.in_(alive))).all():
+        works[etype][topic].add(w)
+    kind = dict(s.execute(select(Entity.id, Entity.type).where(Entity.type.in_(ASSET_TYPES), Entity.status != "rejected")).all())
+    assets: dict[int, set[int]] = defaultdict(set)
+    for w, a in s.execute(select(Edge.src, Edge.dst).where(Edge.type.in_(SOURCE_EDGE_TYPES), Edge.status != "rejected")).all():
+        if a in kind:
+            assets[w].add(a)
+    out: dict[int, Counter] = {}
+    for t in s.execute(select(Entity.id).where(Entity.type == "topic", Entity.status != "rejected")).scalars():
+        sub, todo = {t}, [t]
+        while todo:
+            fresh = [c for c in children[todo.pop()] if c not in sub]
+            sub.update(fresh)
+            todo += fresh
+        about = set().union(*(works["about"][x] for x in sub))
+        applicable = set().union(*(works["applicable_to"][x] for x in sub)) - about
+        out[t] = Counter(kind[a] for a in set().union(*(assets[w] for w in about)))
+        out[t].update(work=len(about), applicable=len(applicable))
+    return out
+
+
+def _shared_papers(s: Session, keep: set[int], is_a: list[Edge]) -> list[dict[str, int]]:
+    """The topics that share the most papers, strongest first; a parent and its child always do."""
+    topics: dict[int, set[int]] = defaultdict(set)
+    alive = select(Entity.id).where(Entity.type == "work", Entity.status != "rejected")
+    for w, topic in s.execute(select(Edge.src, Edge.dst).where(
+            Edge.type.in_(("about", "applicable_to")), Edge.status != "rejected", Edge.src.in_(alive))).all():
+        if topic in keep:
+            topics[w].add(topic)
+    pairs = Counter(p for found in topics.values() for p in combinations(sorted(found), 2))
+    family = {tuple(sorted((ed.src, ed.dst))) for ed in is_a}
+    used: Counter = Counter()
+    out = []
+    for (x, y), n in sorted(pairs.items(), key=lambda kv: (-kv[1], kv[0])):
+        # an edge stays when it is among the strongest of either end
+        if n < SHARED_MIN or (x, y) in family or (used[x] >= SHARED_PER_TOPIC and used[y] >= SHARED_PER_TOPIC):
+            continue
+        used[x] += 1
+        used[y] += 1
+        out.append({"a": x, "b": y, "papers": n})
+    return out[:MAX_ELEMENTS]
 
 
 def topic_changes(s: Session, topic_id: int, since: datetime) -> dict[str, Any]:
