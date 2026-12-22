@@ -15,6 +15,7 @@ from typing import Iterator
 
 from sqlalchemy import Engine, create_engine, event, text
 from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import QueuePool
 
 from ..config import Settings, get_settings
 
@@ -79,8 +80,10 @@ def make_engine(url: str, read_only: bool = False) -> Engine:
         if read_only:
             path = Path(url.split("sqlite:///", 1)[1]).resolve()
             uri = sqlite_ro_uri(path)
-            engine = create_engine("sqlite://", creator=lambda: sqlite3.connect(uri, uri=True, check_same_thread=False,
-                                                                                   timeout=30))
+            # QueuePool, as for any file: the default for the bare "sqlite://" is a pool whose
+            # dispose() also closes connections that other threads are using, which crashes SQLite
+            engine = create_engine("sqlite://", poolclass=QueuePool, creator=lambda: sqlite3.connect(
+                uri, uri=True, check_same_thread=False, timeout=30))
         else:
             engine = create_engine(url, connect_args={"check_same_thread": False, "timeout": 30})
 

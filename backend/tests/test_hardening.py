@@ -255,3 +255,16 @@ def test_app_built_like_rhz_serve_answers_health(settings):
     for t in threading.enumerate():  # the preload must not outlive this test's database (segfault on 3.10)
         if t.name == "rhizome-preload":
             t.join(30)
+
+
+def test_disposing_the_engines_leaves_connections_in_use_alone(session, settings):
+    """A restore or a library move disposes the pools while another thread (the index preload) may be
+    reading: closing its connection under it crashes SQLite."""
+    from sqlalchemy import text
+
+    from rhizome.db.session import dispose_all, session_scope
+
+    with session_scope(settings, read_only=True) as s:
+        assert s.execute(text("select count(*) from entity")).scalar_one() == 0
+        dispose_all()
+        assert s.execute(text("select count(*) from entity")).scalar_one() == 0
