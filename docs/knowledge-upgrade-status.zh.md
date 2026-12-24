@@ -324,12 +324,12 @@
 
 **计时测试**：`test_external_lookups_run_side_by_side` 原来量的是整次导入，机器忙时会超出界限。新版每次导入多约 25 毫秒（建立证据索引，80 篇实测：0.1.22 约 120–240 毫秒，本版约 140–250 毫秒），使它更容易超时。现在只量几次外部查询从开始到结束的时间，界限数值不变，对“并行”的要求没有放松。
 
-**没有在这里验证的**
+**没有在本机验证的**
 
 | 项 | 由哪里验证 |
 | --- | --- |
-| Windows 上的测试和固定版本依赖 | 推送 `e9ab4eb` 后由 `.github/workflows/ci.yml` 运行：779 通过，3 跳过；随后的 `rhz bench-extraction` 步骤失败，见下 |
-| Windows 打包程序与安装程序 | `.github/workflows/release.yml`，推送新版本号后运行，通过才会发布 |
+| Windows 上的测试和固定版本依赖 | 推送 `e9ab4eb` 后由 `.github/workflows/ci.yml` 运行：779 通过，3 跳过；随后的 `rhz bench-extraction` 步骤失败，见下；修复后（`2903e3c`）全部通过 |
+| Windows 打包程序与安装程序 | 已由 `.github/workflows/release.yml` 验证（`e9ab4eb`）：打包程序的命令、MCP，以及安装、启动和卸载都通过，随后发布 [v0.1.23](https://github.com/Yiqing-dev/Rhizome/releases/tag/v0.1.23) |
 | macOS | 没有对应的 CI 任务 |
 | PostgreSQL | 没有对应的 CI 任务，也没有本地实例；代码里保留了分支，未执行 |
 | 真实 Anthropic API | 只用本机的模拟接口测过请求格式、拒答、中断和计数 |
@@ -344,7 +344,7 @@
 | 新增失败 | 无 |
 | 已有失败 | 无（基线 388 通过、2 跳过） |
 | 跳过 | 2 项，与基线相同：`test_hpc` 一项需要不可写目录（以 root 运行时跳过）；`test_glue` 一项是需要 `RHIZOME_BENCH=1` 的耗时测试 |
-| 未验证的平台 | 见上表 |
+| 未验证的平台 | macOS、PostgreSQL，见上表 |
 
 ### 复跑
 
