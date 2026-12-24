@@ -249,6 +249,11 @@ class Settings(BaseSettings):
     infer_on_import: bool = True  # ask the model (API / local) while importing; off: template cards, queued questions
     anthropic_model: str = "claude-opus-5-5"
     agent_review_limit: int = 25  # items "Ask Claude" judges per run (each costs a few requests)
+    # Reading a paper (inference/reader.py). legacy: as before the other modes existed. The limits hold
+    # for one paper and count everything: corrections, repeated attempts, cached input.
+    reading_mode: Literal["legacy", "open", "deep", "dual"] = "legacy"
+    reading_max_calls: int = Field(8, ge=1, le=50)
+    reading_max_tokens: int = Field(1_500_000, ge=20_000, le=20_000_000)
 
     thresholds: Thresholds = Field(default_factory=Thresholds)
     review_daily_new: int = 20

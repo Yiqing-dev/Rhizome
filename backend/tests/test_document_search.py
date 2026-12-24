@@ -197,16 +197,14 @@ def test_the_original_is_served_and_can_be_taken_off(api, library, session):
 
 def test_the_readers_report_stays_with_its_own_export(library, session):
     """Two exports of one paper: the report belongs to the one it was written with, and leaves with it."""
-    from rhizome.inference.reader import _attach_report, _Usage
-
     r = library["deep-grn-atlas.yaml"]
     first = session.get(Extraction, r.extraction_id)
     newer = Extraction(kind="rxf", work_key=first.work_key, tier=1, model="m", schema_version=first.schema_version, input_hashes=["f" * 64],
                        output=first.output, meta={}, created_at=first.created_at)
     session.add(newer)
     session.flush()
-    _attach_report(session, first.id, "atlas", REPORT, "m", _Usage())
-    assert first.meta["report_sha"] and "report_sha" not in newer.meta
+    work = Graph(session).by_key(first.work_key)
+    documents.index_link(session, documents.attach(session, work, REPORT.encode(), role="report", name="atlas.md", extraction=first, run_id="run1"))
     link = session.execute(select(DocumentLink)).scalar_one()
     assert (link.extraction_id, link.role, link.rxf_sha) == (first.id, "report", first.input_hashes[0])
     assert passages(session, "quollish")

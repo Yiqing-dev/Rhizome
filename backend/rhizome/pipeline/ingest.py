@@ -120,24 +120,27 @@ MAX_PDF_BYTES = 200_000_000
 def ingest_text(s: Session, text: str, filename: str = "inline.yaml", pdf: bytes | None = None,
                 recall: bool = True, repair: bool = False, replace: bool = False, *,
                 openalex_record: Any = _FETCH, captured_at: datetime | None = None,
-                infer: bool | None = None) -> IngestResult:
+                infer: bool | None = None, extra: dict[str, Any] | None = None) -> IngestResult:
     """``infer`` (default: the ``infer_on_import`` setting) says whether the generative backend may
     be asked during this import (cards, breadth suggestions); off, the import takes template cards
-    and queues the questions, and cached answers are still used."""
+    and queues the questions, and cached answers are still used. ``extra``: where this export comes from,
+    kept with it here and in raw/ ({"reader": ..., "report_sha": ...}; {"scope": "supplement", "to": work}
+    for entries added to a paper, see pipeline/supplement.py)."""
     from ..inference.cache import INFER_ENABLED
 
     allow = get_settings().infer_on_import if infer is None else infer
     token = INFER_ENABLED.set(allow)
     try:
         return _ingest_text(s, text, filename, pdf, recall=recall, repair=repair, replace=replace,
-                            openalex_record=openalex_record, captured_at=captured_at)
+                            openalex_record=openalex_record, captured_at=captured_at, extra=extra)
     finally:
         INFER_ENABLED.reset(token)
 
 
 def _ingest_text(s: Session, text: str, filename: str = "inline.yaml", pdf: bytes | None = None,
                  recall: bool = True, repair: bool = False, replace: bool = False, *,
-                 openalex_record: Any = _FETCH, captured_at: datetime | None = None) -> IngestResult:
+                 openalex_record: Any = _FETCH, captured_at: datetime | None = None,
+                 extra: dict[str, Any] | None = None) -> IngestResult:
     """``repair`` applies the known-drift fixes (rxf/repair.py): L0 keeps the original bytes, the L1
     row holds the repaired document and records the fixes in ``meta.repairs``. ``openalex_record``
     (a stored response or None) and ``captured_at`` replay a capture from raw/ without going
@@ -160,6 +163,9 @@ def _ingest_text(s: Session, text: str, filename: str = "inline.yaml", pdf: byte
     data = text.encode("utf-8")
     sha = rawstore.sha256(data)
     g = Graph(s)
+    extra = extra or {}
+    # entries for a paper the library has, which is named: nothing to look up, nothing they replace
+    target = g.by_key(extra["to"]) if extra.get("scope") == "supplement" and extra.get("to") else None
     raw = s.get(RawObject, sha)
     if raw is not None and raw.kind == "rxf":
         e = g.by_key(raw.work_key) if raw.work_key else None  # follows human merges
@@ -202,7 +208,11 @@ def _ingest_text(s: Session, text: str, filename: str = "inline.yaml", pdf: byte
             "filename": filename, "taxa": taxa, "openalex": oa_status}
     if res.repairs:
         meta["repairs"] = res.repairs
-    wkey = work_key(meta["openalex_id"], doc.paper.doi, doc.paper.title)
+    meta.update(extra)
+    if target is not None:
+        of = s.get(Work, target.id)
+        meta["openalex_id"] = of.openalex_id if of is not None else None
+    wkey = target.key if target is not None else work_key(meta["openalex_id"], doc.paper.doi, doc.paper.title)
 
     hashes = [rawstore.put(s, data, "rxf", filename, wkey)]
     if pdf:
@@ -214,7 +224,7 @@ def _ingest_text(s: Session, text: str, filename: str = "inline.yaml", pdf: byte
     now = captured_at or utcnow()
     rawstore.write_meta(sha, {"filename": filename, "captured_at": now.isoformat(), "pdf_sha": hashes[1] if pdf else None,
                               "openalex_sha": oa_sha, "repairs": res.repairs, "replace": replace,
-                              "work_key": wkey})
+                              "work_key": wkey, **({"extra": extra} if extra else {})})
 
     ex_oa = attach_openalex(g, wkey, oa, doc.paper.doi, created_at=now) if oa else None
 
@@ -246,9 +256,10 @@ def _ingest_text(s: Session, text: str, filename: str = "inline.yaml", pdf: byte
     new = [e.key for e in s.execute(select(Entity).where(Entity.id > max_before)).scalars()]
     result = IngestResult(ok=True, work_key=out.work.key, work_id=out.work.id, suspect=suspect, new_entities=new,
                           repairs=res.repairs, extraction_id=ex.id)
-    earlier = list(s.execute(select(Extraction.id).where(
+    # what was added to the paper on its own stays when its export is replaced
+    earlier = [] if meta.get("scope") == "supplement" else [i for i, m in s.execute(select(Extraction.id, Extraction.meta).where(
         Extraction.work_key == out.work.key, Extraction.kind == "rxf", Extraction.is_current,
-        Extraction.id != ex.id).order_by(Extraction.id)).scalars())
+        Extraction.id != ex.id).order_by(Extraction.id)).all() if (m or {}).get("scope") != "supplement"]
     if earlier and replace:
         # a corrected re-export supersedes the earlier ones: a retract decision (undoable), and a
         # rebuild drops what only the old exports asserted
@@ -452,7 +463,7 @@ def recover_from_raw(s: Session) -> dict[str, Any]:
             when = None
         r = ingest_text(s, data.decode("utf-8-sig"), m.get("filename") or f"{sha}.yaml", pdf, recall=False,
                         repair=bool(m.get("repairs")), replace=bool(m.get("replace")),
-                        openalex_record=oa, captured_at=when)
+                        openalex_record=oa, captured_at=when, extra=m.get("extra"))
         if r.ok:
             done += 1
         else:

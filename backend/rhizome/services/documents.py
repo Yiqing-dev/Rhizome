@@ -409,6 +409,8 @@ def documents_of(s: Session, work_key: str) -> list[dict[str, Any]]:
     order = {r: i for i, r in enumerate(ROLES)}
     return [{"link_key": d.link_key, "role": d.role, "doc": d.doc, "name": d.name, "mime": d.mime, "sha256": d.raw_sha,
              "status": d.status, "detail": d.detail or {}, "extraction_id": d.extraction_id, "run_id": d.run_id,
+             # written outside the app: nobody checked what else that conversation had seen
+             **({"isolation": "unverified"} if d.role in ("report", "open_notes") and d.run_id is None else {}),
              "created_at": d.created_at.isoformat() if d.created_at else None}
             for d in sorted(rows, key=lambda d: (order.get(d.role, 9), d.id))]
 

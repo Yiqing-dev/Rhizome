@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Fragment, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { api, ApiError, errorText, type Card, type DocumentView, type EdgeView, type ExportView } from "../api";
+import { api, ApiError, errorText, type Card, type DocumentView, type EdgeView, type ExportView, type ReadRun } from "../api";
 import { Documents } from "../components/Documents";
 import { ClaimBalance, EdgeActions } from "../components/Evidence";
 import LocalGraph from "../components/LocalGraph";
+import { ReadingComparison } from "../components/ReadingComparison";
 import { CardOffer, Derive, OriginBadge, PaperStatements } from "../components/Statements";
 import { EntityLink, Loading, TypeBadge, edgeToken } from "../components/common";
 import { useLoad } from "../hooks";
@@ -132,8 +133,9 @@ function PaperCard({ card, onChanged }: { card: Card; onChanged: () => void }) {
           {a.abstract ? <details><summary>{t("paper.abstract")}</summary><p className="abstract">{a.abstract}</p></details> : null}
         </section>
       ) : null}
-      {(card.exports ?? []).map((ex) => (
-        <section className="card export" key={ex.extraction_id}>
+      {(card.exports ?? []).map((ex) => (ex.scope === "supplement"
+        ? <Supplement key={ex.extraction_id} card={card} ex={ex} onChanged={onChanged} />
+        : <section className="card export" key={ex.extraction_id}>
           <div className="export-head">
             <span className={`pill ${ex.depth === "deep" ? "ok" : ""}`} style={{ marginLeft: 0 }}>{t(`depth.${ex.depth}`)}</span>
             <span className="muted small">{fmtDate(ex.created_at, i18n.language)}{ex.prompt_version ? ` · ${ex.prompt_version}` : ""}</span>
@@ -146,6 +148,7 @@ function PaperCard({ card, onChanged }: { card: Card; onChanged: () => void }) {
               <pre className="report-text">{ex.report}</pre>
             </details>
           ) : null}
+          {readingsOf(card, ex).map((r) => <ReadingComparison key={r.run_id} run={r} />)}
           {ex.user_insights.length ? (<>
             <div className="section-label">{t("paper.your_view")}</div>
             <div className="stack-sm">{ex.user_insights.map((u, i) => <Insight key={i} u={u} onChanged={onChanged} />)}</div>
@@ -211,6 +214,42 @@ function AssetAttrs({ card }: { card: Card }) {
             {card.attrs.transfer.barrier ? <span className="muted"> · {card.attrs.transfer.barrier}</span> : null}</dd></>)}
         {card.aliases.length > 1 && (<><dt>{t("asset.aliases")}</dt><dd>{card.aliases.map((a) => a.alias).join(" · ")}</dd></>)}
       </dl>
+    </section>
+  );
+}
+
+/** The readings an export comes from. A library recovered from its raw files has no list of runs, but the
+ * export still names its own. */
+function readingsOf(card: Card, ex: ExportView): Pick<ReadRun, "run_id" | "mode" | "only" | "reduced">[] {
+  const own = (card.readings ?? []).filter((r) => r.extraction_id === ex.extraction_id);
+  const runs = own.length || !ex.reader?.run_id ? own : [{ run_id: ex.reader.run_id, mode: ex.reader.mode ?? "legacy", only: null, reduced: null }];
+  return runs.filter((r) => r.mode === "open" || r.mode === "dual");  // the others wrote the report shown above
+}
+
+/** Entries added to a paper after its export: by an answer in the review queue, or by a later look. */
+function Supplement({ card, ex, onChanged }: { card: Card; ex: ExportView; onChanged: () => void }) {
+  const { t, i18n } = useTranslation();
+  const [err, setErr] = useState<string | null>(null);
+  async function withdraw() {
+    if (!window.confirm(t("paper.added_withdraw_confirm"))) return;
+    try {
+      await api.decide("retract", { work: card.key, extraction_ids: [ex.extraction_id] });
+      onChanged();
+    } catch (e) {
+      setErr(errorText(e, t));
+    }
+  }
+  return (
+    <section className="card export">
+      <div className="export-head">
+        <span className="pill" style={{ marginLeft: 0 }}>{t("paper.added")}</span>
+        <span className="muted small">{fmtDate(ex.created_at, i18n.language)}</span>
+        <button type="button" className="link danger small" onClick={withdraw}>{t("paper.added_withdraw")}</button>
+      </div>
+      <ul className="plain">{(ex.added ?? []).map((a) => (
+        <li key={a.path}><TypeBadge type={a.type} /> <a href={href(`entity/${a.entity_id}`)}>{a.name}</a>
+          {a.evidence ? <> · <span className="evidence">{a.evidence}</span></> : null}</li>))}</ul>
+      {err && <div className="notice error">{err}</div>}
     </section>
   );
 }

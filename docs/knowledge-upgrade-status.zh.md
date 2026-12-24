@@ -72,3 +72,41 @@
 - 用户更正触发问题也是人工决定，原始 RXF 不改，重建后仍然有效。
 - 由观察写成的论断沿用观察的论文与证据位置，同时用 `relates_to` 指回观察；论文原本就支持同一论断时，保留论文自己的说法。
 - 新用例集中写在三个新测试文件里，没有分散加到规格列出的旧测试文件；旧文件全部照常运行。
+
+## 阶段三（S3）：R01、R02、R03
+
+**结果**：阅读面板和命令行可以选四种方式。`legacy` 与升级前相同，仍是默认。`dual` 先做两次互不知情的阅读，再对照原文逐条核实；每条记录只有一个去向，判定不了的进入审核队列。中断、截断、断线都不会显示成成功，继续时只发送缺少的部分。
+
+| 需求 | 主要文件 | 测试 |
+| --- | --- | --- |
+| R01 | `data/open-reading-v1*.md`、`inference/{contexts,reading_runs,reader}.py`、`services/readings.py`、`pipeline/pdf.py`、迁移 0007、`jobs.py`、`cli.py`、`api/app.py` | `test_open_reading`（O1、O3，不需要 SDK）、`test_reading_runs`（O2–O4）、`test_reader`（原流程） |
+| R02 | `data/deep-review-v3*.md`、`inference/{prompts,reader}.py`、`rxf/guide.py` | `test_review_v3`（D1、D2）、`test_rxf_v2`（D3） |
+| R03 | `data/reconcile-v1.md`、`inference/reconcile.py`、`pipeline/{supplement,ingest,rebuild}.py`、`services/review.py` | `test_reconcile`（K1–K3） |
+| 界面 | `ReadPanel.tsx`、`ReadingComparison.tsx`、`Entity.tsx`、`Review.tsx`、`Settings.tsx`、`Documents.tsx` | 类型检查 + 构建；浏览器走完选文件、归属附件、双路阅读、截断后只存一路、断线后重发、放弃、审核、撤回，并查看中/英、深/浅色和手机宽度截图 |
+
+| 检查 | 结果 |
+| --- | --- |
+| 后端全部测试 | 552 通过，2 跳过 |
+| ruff、i18n、SPDX、版本一致性 | 通过 |
+| 原 8 题 | Hit@1 = 8/8，MRR 1.0；`pseudotime`、`time-resolved sampling` 仍为第 1 位 |
+| 真实 SDK + 本机假服务 | 通过（`test_through_the_real_sdk_with_a_cut_stream`）：请求、流式回答、半途断流 |
+| 真实 Anthropic API、真实论文 | **未执行**（没有使用真实密钥）。两路阅读是否真的比一路多找到有用内容，待评估，因此 `dual` 没有设为默认 |
+
+**测试中发现并修好的问题**
+
+- 流式回答被干净地切断时，SDK 不报错，只返回写了一半的内容。现在没有结束标记的回答一律按“结果未知”处理。
+- 导出未通过校验后点“继续”，原先会重新读取同一份被拒绝的回答。现在会重新请求这一步。
+
+**说明**
+
+- 程序只核对位置是否存在（图表编号、页码、章节名、引文），不判断它是否支持结论。界面写明了这一点。
+- 从聊天里手动添加的报告或独立阅读标为“未核实是否独立”。
+- 审核后采纳的内容作为单独条目加到论文下，不改动原导出，可以撤回，重建和从 raw 恢复后仍在。
+- 快照不带阅读记录、待核实项和独立阅读正文。
+
+**与规格不同之处**
+
+- 选择文件后不会立刻发送，先列出文件、归属、方式和预计请求数，点“开始阅读”才发送。以前拖入即发送。
+- 比对清单以 JSON 存在 raw 里，由导出记录引用，不作为可检索文档：里面的内容已经在报告、独立阅读和条目中，重复索引会挤占结果。
+- `rhz read` 多了 `--resume`；接口多了 `/read/{job}/retry`、`/read/{job}/dismiss`、`/read/jobs`、`/read/runs/{run}`、`/read/prompts/{name}`。
+- `evidence_review` 的“否”对已入库条目的作用：只有本文提到时移除条目，其他论文也提到时只断开与本文的关联。

@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import { api, ApiError, errorText, type AttachRole, type DocumentView } from "../api";
 import { openDocument } from "./SourceExcerpt";
 
-const ROLES: AttachRole[] = ["supplement", "report", "main"];
+const ROLES: AttachRole[] = ["supplement", "report", "open_notes", "main"];
 const POLL_MS = 2000;
 
 type T = (k: string, o?: Record<string, unknown>) => string;
@@ -77,7 +77,7 @@ export function Documents({ workId, initial, onChanged }: { workId: number; init
           {docs.map((d) => (
             <li key={d.link_key}>
               <span className="badge">{t(`docs.role.${d.role}`)}</span>
-              <span className="grow"><b>{d.name}</b> <span className="muted small">{statusText(d, t)}</span></span>
+              <span className="grow"><b>{d.name}</b> <span className="muted small">{statusText(d, t)}{d.isolation === "unverified" ? ` · ${t("docs.by_hand")}` : ""}</span></span>
               {!["missing", "not_synced"].includes(d.status) && <button type="button" className="link small" onClick={() => open(d)}>{t("source.original")}</button>}
               {d.extraction_id === null && <button type="button" className="link danger small" onClick={() => remove(d)}>{t("docs.remove")}</button>}
             </li>

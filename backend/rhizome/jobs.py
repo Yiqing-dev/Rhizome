@@ -92,6 +92,12 @@ def job_view(j: Job) -> dict[str, Any]:
     s = object_session(j)
     if j.status == "running" and s is not None:
         out["progress"] = progress_of(s, j.id)
+    if j.kind == "read_paper" and s is not None and (j.payload or {}).get("run"):
+        from .db.models import ReadingRun
+        from .inference.reading_runs import view
+
+        run = s.get(ReadingRun, j.payload["run"])
+        out["run"] = view(s, run) if run is not None else None
     return out
 
 
@@ -381,6 +387,10 @@ def request_cancel(s: Session, job_id: int) -> Job | None:
     if s.execute(update(Job).where(Job.id == job_id, Job.status == "queued")
                  .values(status="done", result={"status": "cancelled"}, finished_at=utcnow())).rowcount == 0:
         _kv_set(s, f"job:{job_id}:cancel", {"at": utcnow().isoformat()})
+    elif j.kind == "read_paper" and (j.payload or {}).get("run"):
+        from .db.models import ReadingRun
+
+        s.execute(update(ReadingRun).where(ReadingRun.run_id == j.payload["run"]).values(status="cancelled", error_code="cancelled"))
     s.flush()
     s.refresh(j)
     return j
@@ -463,18 +473,28 @@ def _organise_topic(s: Session, p: dict[str, Any]) -> dict[str, Any]:
 
 @handler("read_paper")
 def _read_paper(s: Session, p: dict[str, Any]) -> dict[str, Any]:
-    """Read one staged PDF with the API (inference/reader.py). The staged file is removed once the
-    paper is in the library; a duplicate or a failure keeps it so the user can run it again."""
+    """Read one paper with the API (inference/reader.py): start its run, or go on with it. The waiting files
+    are removed once the paper is in the library; a duplicate or a failure keeps them so the user can run
+    it again."""
     from pathlib import Path
 
-    from .inference.reader import read_paper
+    from .db.models import ReadingRun
+    from .inference.reader import read_paper, read_run
 
-    path = Path(p["path"])
+    job_id = CURRENT_JOB.get()
+
+    def progress(step: str) -> None:
+        set_progress(job_id, {"step": step, "at": utcnow().isoformat()})
+
+    if p.get("run"):
+        run = s.get(ReadingRun, p["run"])
+        if run is None:
+            raise RuntimeError("this reading is not in the library")
+        return read_run(s, run, progress=progress, cancelled=lambda: cancel_requested(job_id))
+    path = Path(p["path"])  # queued by a version without runs
     if not path.exists():
         raise RuntimeError(f"staged file is gone: {path.name}")
-    job_id = CURRENT_JOB.get()
-    out = read_paper(s, path.read_bytes(), p.get("name") or path.name, force=bool(p.get("force")),
-                     progress=lambda step: set_progress(job_id, {"step": step, "at": utcnow().isoformat()}))
+    out = read_paper(s, path.read_bytes(), p.get("name") or path.name, force=bool(p.get("force")), progress=progress)
     if out["status"] == "done":
         path.unlink(missing_ok=True)
         try:

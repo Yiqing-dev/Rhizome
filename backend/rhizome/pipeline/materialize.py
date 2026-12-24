@@ -128,17 +128,22 @@ def _materialize_doc(g: Graph, ex: Extraction, doc: Document) -> Materialized:
     meta = ex.meta or {}
     checks: dict[str, str] = meta.get("checks", {})
     p = doc.paper
-    work = resolve_work(g, openalex_id=meta.get("openalex_id"), doi=p.doi, title=p.title, year=p.year)
+    added = meta.get("scope") == "supplement"  # entries for a paper that is there: they say nothing about it as a whole
+    work = (g.by_key(ex.work_key) if added and ex.work_key else None) \
+        or resolve_work(g, openalex_id=meta.get("openalex_id"), doi=p.doi, title=p.title, year=p.year)
     w = g.s.get(Work, work.id)
-    w.tier = max(w.tier or 0, ex.tier or 1)  # T2: a deep export with the PDF attached
+    w.tier = max(w.tier or 0, 1 if added else ex.tier or 1)  # T2: a deep export with the PDF attached
     was_deep = (work.attrs or {}).get("depth") == "deep"
-    if doc.depth == "deep" or not was_deep:  # a later light export never replaces a deep one's summary
+    if added:
+        pass
+    elif doc.depth == "deep" or not was_deep:  # a later light export never replaces a deep one's summary
         g.update_attrs(work, tldr=doc.tldr, paper_types=p.type, venue=p.venue, authors=p.authors, url=p.url,
                        rxf_extraction=ex.id, language=doc.language)
     else:
         g.fill_attrs(work, {"paper_types": p.type, "venue": p.venue, "authors": p.authors, "url": p.url,
                             "language": doc.language})
-    g.update_attrs(work, depth="deep" if doc.depth == "deep" or was_deep else "light")
+    if not added:
+        g.update_attrs(work, depth="deep" if doc.depth == "deep" or was_deep else "light")
     out = Materialized(work=work)
     eid = ex.id
     # file-local id -> library entity (None when the item was not stored, e.g. a fabricated accession)
@@ -300,7 +305,7 @@ def _materialize_doc(g: Graph, ex: Extraction, doc: Document) -> Materialized:
 
     # since version 2 no cards means none: they are only added when the user asks for it (fill_cards)
     v1 = stored_version(ex.schema_version) == 1
-    if doc.depth == "deep" or (doc.review_cards and not v1):
+    if not added and (doc.depth == "deep" or (doc.review_cards and not v1)):
         _make_cards(g, doc, work, out.assets if v1 else [], lookup, dropped=lambda ref: by_id and ref in ids and ids[ref] is None)
     g.reindex(work)  # attrs (tldr, depth) were attached after create(); index the final text
     return out

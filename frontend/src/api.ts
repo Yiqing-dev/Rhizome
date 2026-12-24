@@ -93,8 +93,8 @@ export interface Hit {
   matched_evidence?: Evidence[];
 }
 export type SearchScope = "assets" | "reports" | "source" | "all";
-export type DocumentRole = "main" | "report" | "open_report" | "supplement";
-export type AttachRole = "main" | "report" | "supplement";
+export type DocumentRole = "main" | "report" | "open_notes" | "supplement" | "comparison";
+export type AttachRole = "main" | "report" | "open_notes" | "supplement";
 export type SourceKind = "claim_statement" | "asset_context" | "issue" | "card" | "question" | "report" | "source" | "supplement";
 /** Where in a file: 1-based pages, lines and table rows; `label` is a figure or table number the text itself gives. */
 export interface Locator {
@@ -134,6 +134,7 @@ export type DocumentStatus = "pending" | "ready" | "needs_ocr" | "unsupported" |
 export interface DocumentView {
   link_key: string; role: DocumentRole; doc: string; name: string; mime: string | null; sha256: string; status: DocumentStatus;
   detail: { reason?: string; passages?: number; pages?: number; unread_pages?: number[]; lines?: number }; extraction_id: number | null; created_at: string;
+  isolation?: "unverified";  // added by hand: nobody can say what the chat it comes from knew
 }
 /** What the library holds against a claim: an opposing claim, or (id null) papers without one. */
 export interface RecallConflict {
@@ -163,13 +164,15 @@ export interface ExportView {
     interpretation_origin?: Origin | null; entity_id: number | null; key: string | null }[];
   schema_version: string; sha: string | null; without_cards: boolean;
   user_insights: { text: string; links_to: string[]; key?: string; entity_id?: number; name?: string; edited?: boolean }[];
-  suspect: string[]; raw: string | null; has_pdf: boolean; report?: string | null; reader?: { model?: string } | null;
+  suspect: string[]; raw: string | null; has_pdf: boolean; report?: string | null; reader?: { model?: string; run_id?: string; mode?: ReadMode } | null;
+  scope: "paper" | "supplement"; added?: { path: string; type: string; entity_id: number; name: string; evidence: string | null }[];  // only for entries added to a paper later
 }
 export interface Card extends Hit {
   attrs: Record<string, any>; aliases: { alias: string; lang: string; source: string }[];
   edges: Record<string, EdgeView[]>; edge_counts?: Record<string, number>; created_at: string;
   work?: { openalex_id: string | null; dois: string[]; year: number | null; tier: number } | null;
   exports?: ExportView[]; balance?: ClaimBalance; documents?: DocumentView[]; statements?: Statement[];
+  readings?: ReadRun[];
 }
 export interface SidePaper { work_id: number; paper: string; year: number | null; strength: string | null }
 /** One paper for or against a claim. `states` is the opposing claim it makes, if it makes one. */
@@ -215,6 +218,11 @@ export interface ReviewItem {
   context: Record<string, { id: number; name: string; type: string; aliases: string[]; definition?: string;
     connections: { type: string; direction: string; name: string }[]; statements?: ClaimStatement[] }>;
 }
+/** The payload of an `evidence_review` item: a point a reading could not settle by itself. */
+export interface OpenPoint {
+  run: string; group: string; verdict: string; coverage: CompareGroup["coverage"] | null; reasons: string[]; statement: string; basis: string;
+  source_refs: ReadPlace[]; notes: ReadNote[];
+}
 /** What one paper behind a claim says about it. */
 export interface ClaimStatement {
   work_id: number; paper: string; year: number | null; stance: "supports" | "contradicts"; evidence: string | null; inferred: boolean;
@@ -248,14 +256,46 @@ export interface JobView {
   id: number; kind: string; status: "queued" | "running" | "done" | "failed"; payload: Record<string, unknown>;
   result: Record<string, any> | null; error: string | null; created_at: string | null; started_at: string | null; finished_at: string | null;
   progress?: { step?: string; model?: string; done?: number; total?: number } | null;
+  run?: ReadRun | null;
 }
 export interface FailedFile { name: string; report: string | null; repairable: string[]; has_pdf: boolean; modified: string }
 
-export interface ReaderStatus { enabled: boolean; reason: "backend" | "sdk_missing" | "no_key" | null; model?: string }
+export type ReadMode = "legacy" | "open" | "deep" | "dual";
+export interface ReaderStatus {
+  enabled: boolean; reason: "backend" | "sdk_missing" | "no_key" | null; model?: string;
+  mode?: ReadMode; modes?: { mode: ReadMode; steps: string[]; calls: number }[]; budget?: { max_calls: number; max_tokens: number };
+}
+export interface ReadUsage { calls: number; input: number; output: number; cache_read: number; cache_write: number }
+/** One reading of one paper: what was asked for, how far it got and what it used. */
+export interface ReadRun {
+  run_id: string; mode: ReadMode; status: string; error_code: string | null; model: string | null; steps: string[]; finished: string[];
+  only: "open" | "review" | null; reduced: string | null;  // settled for one of two readings, and why
+  files: { doc: string; role: string; name: string; size: number }[]; usage: ReadUsage | null; budget?: { max_calls: number; max_tokens: number };
+  stages: { stage: string; attempt: number; status: string; error_code: string | null; seconds: number | null }[];
+  can_go_on: boolean; single: ("open" | "review")[]; extraction_id: number | null; created_at: string;
+}
+export interface ReadNote { id: string; text: string; locator: string | null; context?: string | null; interpretation?: string | null }
+export interface ReadPlace { doc: string; locator: string; quote?: string | null; page?: number | null; check?: "located" | "not_found" | "unchecked"; quote_found?: boolean }
+interface ReadEntity { id: number; name: string; type: string; status: string }
+export interface ReadQuestion { id: number; status: string; answer: string | null }
+/** What became of notes that say one thing: from which reading, the verdict with its basis, and where it went. */
+export interface CompareGroup {
+  group_id: string; inputs: string[]; coverage: "both" | "open_only" | "deep_only"; verdict: string; reasons: string[]; statement: string; basis: string;
+  source_refs: ReadPlace[]; outputs: { path: string; id: string | null; entity: ReadEntity | null }[]; review_required: boolean; question: ReadQuestion | null;
+}
+export interface ReadRunDetails extends ReadRun {
+  texts: { open: string | null; review: string | null }; work: { id: number; key: string; name: string } | null;
+  comparison: {
+    groups: CompareGroup[]; notes: Record<string, ReadNote>; not_covered: string[]; coverage: { open: string[] | null; deep: string[] | null };
+    unmapped: { path: string; id: string; entity: ReadEntity | null; question: ReadQuestion | null }[]; unreadable?: string[];
+  } | null;
+}
+export interface ReadManifest { papers: { main: number; attachments: { file: number; role: "supplement" }[] }[] }
 export interface ReadResult {
-  status: "duplicate" | "done" | "invalid"; paper: { doi: string | null; arxiv_id: string | null; title: string; year: number | null; first_author: string | null };
+  status: "duplicate" | "done" | "invalid" | "needs_review" | "partial" | "cancelled" | "unknown_outcome"; error_code?: string; review_items?: number;
+  not_attached?: { file: string; code: string }[]; paper: { doi: string | null; arxiv_id: string | null; title: string; year: number | null; first_author: string | null };
   work?: { id: number | null; key: string | null; name?: string }; errors?: string; report?: string;
-  usage?: { calls: number; input: number; output: number; cache_read: number; cache_write: number }; model?: string;
+  usage?: ReadUsage; model?: string;
 }
 
 export interface AnthropicCheck {
@@ -358,15 +398,23 @@ export const api = {
   patchSettings: (b: Record<string, unknown>) => req<Record<string, any>>("PATCH", "/settings", b),
   testAnthropic: () => req<AnthropicCheck>("POST", "/settings/anthropic/test"),
   readStatus: () => req<ReaderStatus>("GET", "/read/status"),
-  readPapers: async (files: File[], force = false) => {
+  readPapers: async (files: File[], how: { mode: ReadMode; manifest: ReadManifest; request_id: string }) => {
     const fd = new FormData();
     files.forEach((f) => fd.append("files", f, f.name));
-    if (force) fd.append("force", "1");
+    fd.append("mode", how.mode);
+    fd.append("request_id", how.request_id);
+    fd.append("manifest", JSON.stringify(how.manifest));
     const r = await fetch(apiUrl("/read"), { method: "POST", headers: { Authorization: authHeader() }, body: fd });
-    if (!r.ok) throw new ApiError(r.status, await r.json().catch(() => r.statusText));
+    if (!r.ok) throw new ApiError(r.status, ((await r.json().catch(() => null)) as { detail?: unknown } | null)?.detail ?? r.statusText);
     return (await r.json()) as { jobs: JobView[]; skipped: string[] };
   },
   readForce: (jobId: number) => req<JobView>("POST", `/read/${jobId}/force`),
+  readRetry: (jobId: number, only?: "open" | "deep") => req<JobView>("POST", `/read/${jobId}/retry`, { only: only ?? null }),
+  readDismiss: (jobId: number) => req<{ ok: boolean }>("POST", `/read/${jobId}/dismiss`),
+  readJobs: () => req<{ jobs: JobView[] }>("GET", "/read/jobs"),
+  readRun: (runId: string) => req<ReadRunDetails>("GET", `/read/runs/${runId}`),
+  readPrompt: (name: string, lang: string) => req<string>("GET", `/read/prompts/${name}`, undefined, { lang }),
+  cancelJob: (id: number) => req<JobView>("POST", `/jobs/${id}/cancel`),
   setSecret: (name: string, value: string | null) => req<{ name: string; source: "env" | "keyring" | null }>("POST", "/settings/secret", { name, value }),
   vocab: (includeCandidates = true, mark = false) => req<string>("GET", "/vocab", undefined, { include_candidates: includeCandidates, mark }),
   rxfInstructions: (lang: string, version: number) => req<string>("GET", "/rxf/instructions", undefined, { lang, version }),

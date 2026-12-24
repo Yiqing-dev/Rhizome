@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from .. import rawstore
 from ..db.models import ASSET_TYPES, Edge, Entity, EntityAlias, Extraction, HumanDecision, ReviewItem, Work, utcnow
+from ..inference.reading_runs import of_work as readings_of
 from ..pipeline.evidence_index import has_index
 from .documents import documents_of
 from .evidence_search import statements
@@ -91,7 +92,8 @@ def entity_card(s: Session, entity_id: int, touch_access: bool = True) -> dict[s
             raw = rawstore.read(ex.input_hashes[0], "rxf") if ex.input_hashes else None
             o = ex.output
             exports.append({
-                "extraction_id": ex.id, "depth": o.get("depth"), "prompt_version": ex.prompt_version,
+                "extraction_id": ex.id, "scope": (ex.meta or {}).get("scope") or "paper", "source": (ex.meta or {}).get("source"),
+                "depth": o.get("depth"), "prompt_version": ex.prompt_version,
                 "schema_version": ex.schema_version, "created_at": ex.created_at.isoformat(),
                 "tldr": o.get("tldr", []), "claims": o.get("claims", []), "issues": o.get("issues", []),
                 "observations": _placed(s, ex, "observations"), "user_insights": _insight_views(s, ex), "suspect": (ex.meta or {}).get("suspect", []),
@@ -100,9 +102,11 @@ def entity_card(s: Session, entity_id: int, touch_access: bool = True) -> dict[s
                 "has_pdf": len(ex.input_hashes or []) > 1,
                 "report": _report_text(ex),
                 "reader": (ex.meta or {}).get("reader"),
+                **({"added": _added(s, ex)} if (ex.meta or {}).get("scope") == "supplement" else {}),
             })
         card["exports"] = exports
         card["documents"] = documents_of(s, e.key) if has_index(s) else []
+        card["readings"] = readings_of(s, e.key) if has_index(s) else []
     elif e.type in ASSET_TYPES:
         if e.type == "claim":
             card["balance"] = claim_balance(s, e)
@@ -253,6 +257,22 @@ def without_cards(s: Session, ex: Extraction) -> bool:
     sha = (ex.input_hashes or [None])[0]
     return not any(p.get("sha") == sha for p in s.execute(select(HumanDecision.payload).where(
         HumanDecision.op == "make_cards", HumanDecision.revoked_at.is_(None))).scalars())
+
+
+def _added(s: Session, ex: Extraction) -> list[dict[str, Any]]:
+    """What an entry added to a paper brought, each item with the entity it is now."""
+    from ..pipeline.graph import Graph
+    from ..pipeline.materialize import items_of
+    from ..rxf.schema import parse_stored
+
+    g = Graph(s)
+    keys = (ex.meta or {}).get("item_keys") or {}
+    out = []
+    for listing, i, it in items_of(parse_stored(ex.output, ex.schema_version)):
+        e = g.by_key(keys[p]) if keys.get(p := f"{listing}[{i}]") else None
+        if e is not None and e.status != "rejected":
+            out.append({"path": p, "type": e.type, "entity_id": e.id, "name": e.canonical_name, "evidence": getattr(it, "evidence", None)})
+    return out
 
 
 def _placed(s: Session, ex: Extraction, listing: str) -> list[dict[str, Any]]:
@@ -665,7 +685,8 @@ def recent_works(s: Session, limit: int = RECENT_WORKS) -> list[dict[str, Any]]:
     for ex in s.execute(select(Extraction).where(Extraction.work_key.in_([w.key for w in works]),
                                                  Extraction.kind == "rxf", Extraction.is_current)
                         .order_by(Extraction.id)).scalars():
-        exports[ex.work_key or ""] = ex  # the latest current export wins
+        if (ex.meta or {}).get("scope") != "supplement":
+            exports[ex.work_key or ""] = ex  # the latest current export wins
     out = []
     for w in works:
         ex = exports.get(w.key)
@@ -692,6 +713,7 @@ def home_stats(s: Session) -> dict[str, Any]:
     by_kind = dict(s.execute(select(ReviewItem.kind, func.count()).where(ReviewItem.status == "pending")
                              .group_by(ReviewItem.kind)).all())
     from ..inference.reader import availability as reader_availability
+    from .readings import options as reading_options
     from ..jobs import update_notice
     from .vocab import vocab_status
     from .cards import due_count
@@ -699,7 +721,7 @@ def home_stats(s: Session) -> dict[str, Any]:
     from .. import inbox
 
     return {
-        "reader": reader_availability(), "entities": by_type, "edges": s.query(Edge).count(), "review_queue": queue,
+        "reader": {**reader_availability(), **reading_options()}, "entities": by_type, "edges": s.query(Edge).count(), "review_queue": queue,
         "review_queue_by_kind": by_kind, "cards_due": due_count(s), "inbox": inbox.status(),
         "update": update_notice(s), "vocab": vocab_status(s),
         "week": week, "week_days": WEEK_DAYS, "recent": recent_works(s),

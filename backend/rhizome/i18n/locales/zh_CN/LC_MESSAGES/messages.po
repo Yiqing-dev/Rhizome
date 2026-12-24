@@ -82,6 +82,9 @@ msgstr "文件太大。"
 msgid "doc.unreadable"
 msgstr "文件损坏或无法读取。"
 
+msgid "review.no_place"
+msgstr "未给出位置"
+
 msgid "rxf.fix.empty"
 msgstr "填写内容；{field} 为选填时可整个删除。"
 

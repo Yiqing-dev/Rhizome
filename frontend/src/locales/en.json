@@ -96,11 +96,10 @@
     "ingest_title": "Add a paper",
     "ingest_hint": "Drop an RXF file exported from Claude or ChatGPT, or save it into the inbox folder.",
     "read_title": "Let Claude read a new paper",
-    "read_drop": "Drop PDFs (several at once) here or click to choose",
+    "read_drop": "Drop PDFs and supplements here, or click to choose",
     "read_disabled_backend": "Select the Anthropic API as the inference backend in Settings and store a key.",
     "read_disabled_no_key": "The Anthropic API is selected but there is no key yet: store one in Settings.",
     "read_disabled_sdk": "The anthropic package is not in this build.",
-    "read_not_pdf": "No PDF to read.",
     "read_step": {
       "queued": "queued",
       "identify": "identifying the paper",
@@ -108,17 +107,13 @@
       "review": "in-depth review",
       "export": "writing RXF",
       "validate": "validating",
-      "ingest": "importing"
+      "ingest": "importing",
+      "open": "independent reading",
+      "reconcile": "comparison"
     },
-    "read_done": "Imported",
-    "read_duplicate": "Already in the library",
     "read_force": "Read anyway",
-    "read_invalid": "The generated RXF did not validate",
-    "read_failed": "Failed",
-    "read_tokens": "{{input}} input / {{output}} output tokens",
     "read_show_errors": "Show validation report",
-    "read_show_report": "Show review report",
-    "read_skipped": "Skipped files that are not PDFs: {{files}}",
+    "read_show_report": "Open the paper",
     "related": "Related papers you have read:",
     "recall_title": "Recall",
     "recall_placeholder": "Paste an analysis plan, a paragraph or code…",
@@ -173,8 +168,8 @@
     "drop_sub": "Several at once, optionally with same-named PDFs",
     "inbox_empty": "Inbox empty",
     "inbox_waiting": "{{n}} waiting in the inbox",
-    "read_blurb": "Drop a PDF: duplicate check, in-depth review, RXF, import. The paper is sent to the Anthropic API.",
-    "read_choose": "Choose PDF…",
+    "read_blurb": "Choose the PDF and, if there is one, its supplement. You see what will be sent before anything goes to the Anthropic API.",
+    "read_choose": "Choose files…",
     "recent_title": "Recently captured",
     "see_all": "See all",
     "via_rxf": "From chat export",
@@ -234,7 +229,10 @@
     "report": "Claude's review report",
     "open_access": "Open access",
     "link": "Link",
-    "observations": "Observations"
+    "observations": "Observations",
+    "added": "Added later",
+    "added_withdraw": "Withdraw",
+    "added_withdraw_confirm": "Withdraw these entries from the paper? It can be undone under Decisions."
   },
   "depth": {
     "light": "Light export",
@@ -384,7 +382,8 @@
       "contradiction": "Contradiction",
       "retro_tag": "Retro-tag",
       "synthesis": "Synthesis",
-      "suggestion": "Suggestion"
+      "suggestion": "Suggestion",
+      "evidence_review": "Check a reading"
     },
     "question": {
       "merge": "Are “{{a_name}}” and “{{b_name}}” the same concept?",
@@ -392,7 +391,8 @@
       "contradiction": "Do these two claims contradict each other?",
       "retro_tag": "How does “{{name}}” relate to “{{topic_name}}”?",
       "synthesis": "Is the link between “{{a_name}}” and “{{b_name}}” useful?",
-      "same_claim": "Do these two claims say the same thing?"
+      "same_claim": "Do these two claims say the same thing?",
+      "evidence_review": "Does the paper say this?"
     },
     "action": {
       "merge": "Merge",
@@ -408,7 +408,10 @@
       "useful": "Useful",
       "useless": "Not useful",
       "apply": "Apply",
-      "contradict": "They contradict"
+      "contradict": "They contradict",
+      "observation": "Yes, keep as an observation",
+      "idea": "Keep as the model's idea",
+      "keep": "Keep it"
     },
     "side_a": "A",
     "side_b": "B",
@@ -453,7 +456,11 @@
     },
     "known_claim": "Claim in the library",
     "inferred": "inferred",
-    "limits": "Limits"
+    "limits": "Limits",
+    "in_library": "In the library as",
+    "evidence_note": "Put it in your own words (optional; it then counts as yours)",
+    "evidence_effect_new": "An accepted point is added to the paper as an entry of its own; it can be withdrawn on the paper's page.",
+    "evidence_effect_known": "“No” takes the entry out of the library if no other paper has it, else only its link to this paper. It can be undone under Decisions."
   },
   "cards": {
     "title": "Review cards",
@@ -583,7 +590,7 @@
     "advanced": "Advanced",
     "advanced_hint": "Data folder, models, remote snapshots, review limits. Nothing here is needed day to day.",
     "inference_anthropic": "Anthropic API (Claude)",
-    "anthropic_hint": "Judgements (topic relation, broader / narrower, flashcard text) go out as one short request each; topic relations, topic and tree organisation are proposed by a Claude agent that reads the library first (Review queue → Ask Claude). Two claims are compared with the evidence sentences and limits of a few papers behind each. A paper's full text leaves the machine only when you drop its PDF into \"Let Claude read a new paper\" on the Home page. Safety fallbacks are on: a declined request is retried on a fallback model inside the same call.",
+    "anthropic_hint": "Judgements (topic relation, broader / narrower, flashcard text) go out as one short request each; topic relations, topic and tree organisation are proposed by a Claude agent that reads the library first (Review queue → Ask Claude). Two claims are compared with the evidence sentences and limits of a few papers behind each. A paper's full text leaves the machine only when you have checked the files under \"Let Claude read a new paper\" on the Home page and pressed Read. Safety fallbacks are on: a declined request is retried on a fallback model inside the same call.",
     "anthropic_model": "Model",
     "anthropic_key": "API key",
     "anthropic_key_save": "Save key",
@@ -653,7 +660,20 @@
     },
     "rxf_version": "Export format",
     "rxf_v1": "Version 1: the format in use so far",
-    "rxf_v2": "Version 2: adds observations, limits, assumptions and questions"
+    "rxf_v2": "Version 2: adds observations, limits, assumptions and questions",
+    "reading": "Reading papers",
+    "reading_mode": "Usual way to read",
+    "reading_max_calls": "Requests per paper, at most",
+    "reading_max_calls_hint": "Corrections and repeated attempts count.",
+    "reading_max_tokens": "Tokens per paper, at most",
+    "reading_max_tokens_hint": "Checked with an estimate before every request.",
+    "prompts": "Reading prompts for a chat",
+    "prompts_hint": "Paste the independent reading into a new chat outside the Project, so that it knows nothing of your library. Attach its answer on the paper's page.",
+    "prompt": {
+      "open-reading-v1": "Copy independent reading",
+      "deep-review-v3": "Copy structured review (v3)",
+      "deep-review-v2": "Copy earlier review (v2, Chinese)"
+    }
   },
   "lang": {
     "short_en": "EN",
@@ -884,8 +904,8 @@
     "role": {
       "main": "Paper",
       "report": "Report",
-      "open_report": "Open reading",
-      "supplement": "Supplement"
+      "supplement": "Supplement",
+      "open_notes": "Independent reading"
     },
     "only_rxf": "Only the RXF export is here. Add the PDF, a report or a supplement to search their text too.",
     "none_here": "No files of this kind have been added: only RXF exports are here. Files are added on a paper's page.",
@@ -920,7 +940,8 @@
       "empty": "{{file}} is empty.",
       "main_not_pdf": "{{file}} is not a PDF.",
       "too_large": "{{file}} is too large."
-    }
+    },
+    "by_hand": "added by hand, independence not checked"
   },
   "origin_of": {
     "paper": "paper",
@@ -983,5 +1004,154 @@
     "none": "This export brought no review cards.",
     "make": "Make cards for it",
     "done": "Cards added. Undo under Decisions."
+  },
+  "read": {
+    "more_files": "Add files…",
+    "skipped": "Not added, this format cannot be read: {{files}}",
+    "belongs": "What {{name}} is",
+    "choose_paper": "Belongs to…",
+    "a_paper": "A paper",
+    "part_of": "Supplement of {{name}}",
+    "remove": "Take {{name}} off the list",
+    "how": "How to read",
+    "mode": {
+      "legacy": "As before",
+      "open": "Independent reading",
+      "deep": "Structured review",
+      "dual": "Both, then compare"
+    },
+    "mode_hint": {
+      "legacy": "In-depth review with the earlier prompt, exported as RXF v1.",
+      "open": "Marks what is worth coming back to, without knowing your library or any categories. Exported as a light RXF v2.",
+      "deep": "Follows the paper's own argument: evidence, limits, gaps, reusable assets. Exported as RXF v2.",
+      "dual": "Two readings that do not know of each other, then a check of both against the paper. Takes more requests; what stays open comes to your review queue."
+    },
+    "estimate": "Papers: {{papers}}. About {{requests}} requests; at most {{most}} per paper if something has to be corrected.",
+    "sent": "The files listed above and your vocabulary go to the Anthropic API.",
+    "unassigned": "Say which paper these belong to: {{files}}",
+    "start": "Read",
+    "clear": "Cancel",
+    "state": {
+      "done": "Imported",
+      "needs_review": "Imported, with questions",
+      "duplicate": "Already in the library",
+      "invalid": "Not imported",
+      "partial": "Only partly read",
+      "cancelled": "Stopped",
+      "unknown_outcome": "Outcome unknown",
+      "failed": "Failed"
+    },
+    "stage_state": {
+      "done": "done",
+      "now": "under way",
+      "stopped": "stopped here",
+      "todo": "to come"
+    },
+    "kept": "What is finished is kept and not sent again.",
+    "go_on": "Go on",
+    "try_again": "Try again",
+    "send_again": "Send it again",
+    "stop": "Stop",
+    "give_up": "Give up",
+    "alone": {
+      "open": "Import the independent reading alone",
+      "review": "Import the structured review alone"
+    },
+    "alone_hint": "The other reading and the comparison are left out; the paper's page says so.",
+    "reduced": "Only “{{which}}” was used. Reason: {{why}}",
+    "questions": "To check: {{n}}",
+    "used": "Requests {{n}} · tokens {{input}} in, {{output}} out",
+    "not_attached": "Read, but not kept with the paper: {{files}}",
+    "why": {
+      "budget_calls": "The limit of {{limit}} requests per paper does not allow this. It can be changed in Settings.",
+      "budget_tokens": "The next request would exceed the token limit per paper. It can be changed in Settings.",
+      "truncated": "The answer was cut off, so it was not used.",
+      "refusal": "The model declined to read this.",
+      "empty": "The answer was empty.",
+      "bad_answer": "The answer could not be read.",
+      "invalid": "The export did not pass validation, also after one correction.",
+      "cancelled": "Stopped by you.",
+      "unknown_outcome": "The connection broke after a request was sent. It may have been answered and billed; it is not repeated unless you say so.",
+      "connection": "The Anthropic API could not be reached. Nothing was sent.",
+      "auth": "The API key was refused. Check it in Settings.",
+      "permission": "This API key may not use the model.",
+      "model_not_found": "The model named in Settings does not exist or is not open to you.",
+      "too_large": "The files are too large for one request.",
+      "rate_limit": "The API's rate limit was reached three times. Try again later.",
+      "server": "The Anthropic API had an error of its own three times. Try again later.",
+      "bad_request": "The API did not accept the request.",
+      "upload": "The PDF could not be uploaded.",
+      "error": "An unexpected error; the log has the details.",
+      "staged_file_gone": "The waiting copy of the file is gone. Choose the file again.",
+      "staged_file_changed": "The waiting copy of the file was changed. Choose the file again.",
+      "not_stopped": "This reading is still under way.",
+      "no_such_reading": "That reading is not finished.",
+      "reader_unavailable": "Reading with Claude is switched off in Settings.",
+      "not_pdf": "A paper must be a PDF.",
+      "bad_manifest": "The list of files makes no sense. Choose them again.",
+      "is_the_paper": "{{file}} is the paper itself.",
+      "attachment_format": "{{file}}: this format cannot be read.",
+      "not_assigned": "Some files belong to no paper.",
+      "doc_taken": "Two files have the same name."
+    }
+  },
+  "reading": {
+    "title_two": "Two readings, compared",
+    "title_open": "Independent reading",
+    "title_one": "Reading",
+    "open_points": "to check: {{n}}",
+    "from_open": "Independent reading",
+    "from_deep": "Structured review",
+    "judgement": "Its own judgement",
+    "basis": "Why",
+    "notes": "What was written down ({{n}})",
+    "went_to": "Went to",
+    "asked": "your review queue",
+    "answered": "you answered: {{answer}}",
+    "nowhere": "not taken over",
+    "path": {
+      "issues": "the paper's issues",
+      "tldr": "the summary"
+    },
+    "coverage": {
+      "both": "Found by both",
+      "open_only": "Only in the independent reading",
+      "deep_only": "Only in the structured review"
+    },
+    "verdict": {
+      "kept": "kept",
+      "merged": "merged",
+      "kept_separate": "kept apart",
+      "conflict": "conflict",
+      "unverified": "not verified",
+      "unsupported": "not supported by the paper"
+    },
+    "reason": {
+      "conflict": "The two readings disagree",
+      "unverified": "Not verified",
+      "not_grouped": "Left out of the comparison",
+      "used_twice": "Used in two places",
+      "no_place": "No place in the paper given",
+      "place_not_found": "A place it names is not in the paper",
+      "quote_not_found": "The quotation is not in the paper",
+      "not_exported": "Missing from the export",
+      "not_separated": "Two points were exported as one",
+      "exported_anyway": "In the library although not settled",
+      "no_source": "Comes from neither reading"
+    },
+    "check": {
+      "not_found": "not in the paper",
+      "unchecked": "place not checked",
+      "quote": "quotation not found"
+    },
+    "nothing": "This reading marked nothing.",
+    "unmapped": "In the export, but in neither reading",
+    "not_covered": "Not read or not provided",
+    "unreadable": "Places could not be checked, no text in: {{files}}",
+    "text": {
+      "open": "Independent reading, original text",
+      "review": "Structured review, original text"
+    },
+    "checked_note": "That a place exists was checked by the program. Whether it supports the statement is the model's judgement."
   }
 }

@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { api, ApiError, type AgentVerdict, type ClaimStatement, type ReviewItem } from "../api";
+import { api, ApiError, type AgentVerdict, type ClaimStatement, type OpenPoint, type ReviewItem } from "../api";
+import { Note, Places, reasonText } from "../components/ReadingComparison";
 import { EmptyState, Loading, TypeBadge } from "../components/common";
 import { CheckIcon } from "../components/icons";
 import { useJob, useKeys, useLoad, useBusy, useRefreshOnFocus } from "../hooks";
 import { href, go } from "../router";
 
-const KINDS = ["", "merge", "topic_relation", "contradiction", "retro_tag", "synthesis", "suggestion"];
+const KINDS = ["", "merge", "topic_relation", "contradiction", "retro_tag", "synthesis", "suggestion", "evidence_review"];
 
 /** What one paper behind a claim says: two claims are the same, or opposed, only in their scope. */
 function Statement({ x }: { x: ClaimStatement }) {
@@ -58,6 +59,29 @@ function AgentNote({ v, own }: { v: AgentVerdict; own?: boolean }) {
   );
 }
 
+/** A point a reading left open: what each reading wrote, where, and what is doubtful about it. */
+function Doubt({ item, note, setNote }: { item: ReviewItem; note: string; setNote: (v: string) => void }) {
+  const { t } = useTranslation();
+  const p = item.payload as unknown as OpenPoint;
+  const c = item.context as unknown as { work: { id: number; name: string } | null; entities: { id: number; name: string; type: string }[] };
+  return (
+    <div className="stack-sm">
+      {c.work && <div className="small"><a href={href(`entity/${c.work.id}`)}>{c.work.name}</a></div>}
+      <div className="tags">{p.reasons.map((r) => <span key={r} className="pill warn">{reasonText(r, t)}</span>)}</div>
+      <blockquote className="doubt">{p.statement}</blockquote>
+      {p.basis && <p className="small"><span className="muted">{t("reading.basis")}:</span> {p.basis}</p>}
+      <Places refs={p.source_refs} />
+      {p.notes.length > 0 && <div className="sides">{p.notes.map((n) => <Note key={n.id} n={n} />)}</div>}
+      {c.entities.length > 0 && (
+        <p className="small"><span className="muted">{t("review.in_library")}:</span>{" "}
+          {c.entities.map((e) => <span key={e.id}><TypeBadge type={e.type} /> <a href={href(`entity/${e.id}`)}>{e.name}</a> </span>)}</p>)}
+      {item.actions.includes("observation") && (
+        <textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder={t("review.evidence_note")} aria-label={t("review.evidence_note")} />)}
+      <p className="hint">{t(item.actions.includes("observation") ? "review.evidence_effect_new" : "review.evidence_effect_known")}</p>
+    </div>
+  );
+}
+
 /** Batch, keyboard-only: j/k move, 1–5 pick an action, s skip. */
 export default function ReviewPage({ query }: { query?: URLSearchParams }) {
   const { t } = useTranslation();
@@ -70,6 +94,8 @@ export default function ReviewPage({ query }: { query?: URLSearchParams }) {
   const [, guard] = useBusy();
   const items = q.data?.items ?? [];
   const item = items[Math.min(cur, Math.max(0, items.length - 1))];
+
+  useEffect(() => setNote(""), [item?.id]);  // what was typed belongs to the item it was typed for
 
   const [err, setErr] = useState<string | null>(null);
   const [agentMsg, setAgentMsg] = useState<string | null>(null);
@@ -127,7 +153,7 @@ export default function ReviewPage({ query }: { query?: URLSearchParams }) {
 
   const label = (it: ReviewItem) => (it.kind === "suggestion"
     ? `${t(`review.suggestion_short.${it.payload.what}`)} · ${it.payload.topic_name}${(it.payload.value ?? it.payload.other_name) ? `: ${it.payload.value ?? it.payload.other_name}` : ""}`
-    : it.payload.a_name ?? it.payload.name ?? it.payload.new_text ?? "") as string;
+    : it.payload.a_name ?? it.payload.name ?? it.payload.new_text ?? it.payload.statement ?? "") as string;
   return (
     <div className="stack">
       <div className="page-head">
@@ -187,10 +213,10 @@ export default function ReviewPage({ query }: { query?: URLSearchParams }) {
               <div className="question">{item.kind === "suggestion"
                 ? String(t(`review.suggestion.${item.payload.what}`, { ...item.payload }))
                 : String(t(`review.question.${item.kind === "merge" && item.payload.type === "claim" ? "same_claim" : item.kind}`, { ...item.payload }))}</div>
-              <div className="sides">
+              {item.kind === "evidence_review" ? <Doubt item={item} note={note} setNote={setNote} /> : <div className="sides">
                 <Side label={t(item.kind === "contradiction" ? "review.new_claim" : "review.side_a")} side={item.context.a ?? item.context.key ?? item.context.new_claim} />
                 <Side label={t(item.kind === "contradiction" ? "review.known_claim" : "review.side_b")} side={item.context.b ?? item.context.claim ?? item.context.topic} />
-              </div>
+              </div>}
               {item.kind === "contradiction" && !item.context.new_claim && (
                 <p className="small"><span className="muted">{t("review.new_claim")}:</span> {item.payload.new_text}
                   {item.payload.evidence ? <> · <span className="evidence">{item.payload.evidence}</span></> : null}</p>

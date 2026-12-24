@@ -266,6 +266,47 @@ class Job(Base):
     owner_pid: Mapped[int | None] = mapped_column(Integer)  # process running it (stale-job recovery)
 
 
+class ReadingRun(Base):
+    """One started reading of a paper with a model (inference/reader.py). What was asked for is fixed when
+    it starts; trying again after a failure continues it, reading anyway is a run of its own."""
+
+    __tablename__ = "reading_run"
+    run_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    request_id: Mapped[str] = mapped_column(String(160), unique=True)
+    mode: Mapped[str] = mapped_column(String(16))  # legacy | open | deep | dual
+    work_key: Mapped[str | None] = mapped_column(String(255), index=True)
+    input_manifest: Mapped[dict[str, Any]] = mapped_column(JSON)
+    prompt_versions: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    params: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    status: Mapped[str] = mapped_column(String(20), default="queued", index=True)
+    error_code: Mapped[str | None] = mapped_column(String(32))
+    budget: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    usage: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # the sum over its stages
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    output_extraction_id: Mapped[int | None] = mapped_column(Integer, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class ReadingStage(Base):
+    """One request of a run. Only a stage that is ``done`` is used by the next; its answer is in raw/."""
+
+    __tablename__ = "reading_stage"
+    __table_args__ = (UniqueConstraint("run_id", "stage", "input_hash", "attempt", name="uq_reading_stage"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    run_id: Mapped[str] = mapped_column(String(64))
+    stage: Mapped[str] = mapped_column(String(16))
+    input_hash: Mapped[str] = mapped_column(String(64))
+    attempt: Mapped[int] = mapped_column(Integer, default=1)
+    status: Mapped[str] = mapped_column(String(20), default="running")  # done | failed | unknown_outcome
+    artifact_sha: Mapped[str | None] = mapped_column(String(64))
+    provider_request_id: Mapped[str | None] = mapped_column(String(128))
+    usage: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    error_code: Mapped[str | None] = mapped_column(String(32))
+    started_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
 class ReviewCard(Base):
     """FSRS card. Keyed by entity key so scheduling state survives rebuilds."""
 

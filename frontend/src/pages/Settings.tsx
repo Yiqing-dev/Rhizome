@@ -9,6 +9,9 @@ import { useLoad } from "../hooks";
 import { backendLang, fmtDate, setLanguage } from "../i18n";
 import { ACCENTS, THEMES, applyAppearance, currentAccent, currentTheme, type Theme } from "../theme";
 
+const READING_PROMPTS = ["open-reading-v1", "deep-review-v3", "deep-review-v2"];
+const READ_MODES = ["legacy", "open", "deep", "dual"];
+
 export default function SettingsPage() {
   const { t, i18n } = useTranslation();
   const st = useLoad(() => api.settings(), []);
@@ -91,6 +94,7 @@ export default function SettingsPage() {
     URL.revokeObjectURL(url);
   }
 
+  const [promptCopied, setPromptCopied] = useState<string | null>(null);
   const [vocabCandidates, setVocabCandidates] = useState(true);
   async function downloadVocab() {
     save(await api.vocab(vocabCandidates, true), "rhizome-vocab.yaml", "text/yaml");
@@ -114,6 +118,18 @@ export default function SettingsPage() {
     }
     setCopied(true);
     setTimeout(() => setCopied(false), 2500);
+  }
+
+  // the reading prompts for a chat: each is meant for a conversation of its own
+  async function copyPrompt(name: string) {
+    const text = await api.readPrompt(name, instrLang());
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      save(text, `${name}.${instrLang()}.md`, "text/markdown");  // clipboard blocked
+    }
+    setPromptCopied(name);
+    setTimeout(() => setPromptCopied(null), 2500);
   }
 
   function saveRemotes() {
@@ -219,6 +235,12 @@ export default function SettingsPage() {
               <label className="small"><input type="checkbox" checked={vocabCandidates} onChange={(e) => setVocabCandidates(e.target.checked)} /> {t("settings.vocab_candidates")}</label>
             </div>
             <p className="hint">{t("settings.vocab_hint")}</p>
+            <h3>{t("settings.prompts")}</h3>
+            <p className="hint">{t("settings.prompts_hint")}</p>
+            <div className="row wrap">
+              {READING_PROMPTS.map((p) => (
+                <button key={p} onClick={() => copyPrompt(p)}>{promptCopied === p ? t("settings.copied") : t(`settings.prompt.${p}`)}</button>))}
+            </div>
           </section>
           <section className="panel">
             <h2>{t("settings.paths")}</h2>
@@ -306,6 +328,22 @@ export default function SettingsPage() {
                 <span className="hint">{keySource === "env" ? t("settings.anthropic_key_env") : keySource === "keyring" ? t("settings.anthropic_key_stored") : t("settings.anthropic_key_missing")}</span>
               </div>
               {keyMsg && <div className={`notice ${keyMsg.ok ? "ok" : "error"}`} style={{ whiteSpace: "pre-wrap" }}>{keyMsg.text}</div>}
+              <h3>{t("settings.reading")}</h3>
+              <div className="form-grid">
+                <label>{t("settings.reading_mode")}
+                  <select value={s.reading_mode ?? "legacy"} onChange={(e) => patch({ reading_mode: e.target.value })}>
+                    {READ_MODES.map((m) => <option key={m} value={m}>{t(`read.mode.${m}`)}</option>)}
+                  </select>
+                  <span className="hint">{t(`read.mode_hint.${s.reading_mode ?? "legacy"}`)}</span></label>
+                <label>{t("settings.reading_max_calls")}
+                  <input type="number" min={1} max={50} defaultValue={s.reading_max_calls ?? 8}
+                    onBlur={(e) => { const n = Math.round(Number(e.target.value)); if (n >= 1 && n <= 50) patch({ reading_max_calls: n }); }} />
+                  <span className="hint">{t("settings.reading_max_calls_hint")}</span></label>
+                <label>{t("settings.reading_max_tokens")}
+                  <input type="number" min={50000} step={50000} defaultValue={s.reading_max_tokens ?? 1500000}
+                    onBlur={(e) => { const n = Math.round(Number(e.target.value)); if (n >= 50000) patch({ reading_max_tokens: n }); }} />
+                  <span className="hint">{t("settings.reading_max_tokens_hint")}</span></label>
+              </div>
             </div>
             )}
           </section>

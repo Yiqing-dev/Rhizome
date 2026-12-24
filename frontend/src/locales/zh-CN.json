@@ -96,29 +96,24 @@
     "ingest_title": "存入论文",
     "ingest_hint": "拖入从 Claude 或 ChatGPT 导出的 RXF 文件，或直接保存到收件箱目录。",
     "read_title": "让 Claude 读新论文",
-    "read_drop": "把 PDF（可多个）拖到这里，或点击选择",
+    "read_drop": "把 PDF 和补充材料拖到这里，或点击选择",
     "read_disabled_backend": "需要在设置里把推理后端选为 Anthropic API 并填写密钥。",
     "read_disabled_no_key": "已选 Anthropic API，但还没有密钥：到设置里保存密钥。",
     "read_disabled_sdk": "这个程序里没有 anthropic 软件包。",
-    "read_not_pdf": "没有 PDF 文件可读。",
     "read_step": {
       "queued": "排队中",
       "identify": "识别论文",
       "dedupe": "资料库查重",
-      "review": "深度审读",
+      "review": "深读",
       "export": "生成 RXF",
       "validate": "校验",
-      "ingest": "存入资料库"
+      "ingest": "存入资料库",
+      "open": "独立阅读",
+      "reconcile": "比对核实"
     },
-    "read_done": "已存入",
-    "read_duplicate": "资料库里已有这篇",
     "read_force": "仍然审读",
-    "read_invalid": "生成的 RXF 没通过校验",
-    "read_failed": "失败",
-    "read_tokens": "{{input}} 输入 / {{output}} 输出 token",
     "read_show_errors": "查看校验报告",
-    "read_show_report": "查看审稿报告",
-    "read_skipped": "跳过了不是 PDF 的文件：{{files}}",
+    "read_show_report": "打开论文页",
     "related": "与你读过的这些论文相关：",
     "recall_title": "召回",
     "recall_placeholder": "粘贴分析方案、段落或代码…",
@@ -173,8 +168,8 @@
     "drop_sub": "可多个，可附同名 PDF",
     "inbox_empty": "收件箱为空",
     "inbox_waiting": "收件箱里有 {{n}} 个文件等待处理",
-    "read_blurb": "拖入 PDF：查重、深度审读、生成 RXF、存入。整篇论文会发给 Anthropic API。",
-    "read_choose": "选择 PDF…",
+    "read_blurb": "选 PDF，有补充材料就一起选。发送给 Anthropic API 之前，会先列出要发送的内容。",
+    "read_choose": "选择文件…",
     "recent_title": "最近存入",
     "see_all": "查看全部",
     "via_rxf": "来自聊天导出",
@@ -234,7 +229,10 @@
     "report": "Claude 的审稿报告",
     "open_access": "开放获取",
     "link": "链接",
-    "observations": "观察"
+    "observations": "观察",
+    "added": "后来添加",
+    "added_withdraw": "撤回",
+    "added_withdraw_confirm": "从这篇论文撤回这些条目？可在“决定”页撤销。"
   },
   "depth": {
     "light": "轻量版导出",
@@ -384,7 +382,8 @@
       "contradiction": "矛盾",
       "retro_tag": "回溯标注",
       "synthesis": "综合",
-      "suggestion": "整理建议"
+      "suggestion": "整理建议",
+      "evidence_review": "核实阅读结果"
     },
     "question": {
       "merge": "“{{a_name}}”和“{{b_name}}”是同一个概念吗？",
@@ -392,7 +391,8 @@
       "contradiction": "这两条论断互相矛盾吗？",
       "retro_tag": "“{{name}}”和主题“{{topic_name}}”是什么关系？",
       "synthesis": "“{{a_name}}”和“{{b_name}}”之间的联系有用吗？",
-      "same_claim": "这两条论断说的是同一件事吗？"
+      "same_claim": "这两条论断说的是同一件事吗？",
+      "evidence_review": "论文真的这样说吗？"
     },
     "action": {
       "merge": "合并",
@@ -408,7 +408,10 @@
       "useful": "有用",
       "useless": "无用",
       "apply": "采纳",
-      "contradict": "互相矛盾"
+      "contradict": "互相矛盾",
+      "observation": "属实，存为观察",
+      "idea": "存为模型的想法",
+      "keep": "保留"
     },
     "side_a": "A",
     "side_b": "B",
@@ -453,7 +456,11 @@
     },
     "known_claim": "库中已有的论断",
     "inferred": "推断",
-    "limits": "适用范围"
+    "limits": "适用范围",
+    "in_library": "库中对应",
+    "evidence_note": "可以改写成你的说法（选填，改写后算作你的）",
+    "evidence_effect_new": "采纳后会作为单独条目加到论文下，可在论文页撤回。",
+    "evidence_effect_known": "选“否”会移除该条目；若其他论文也有，只断开它与本文的关联。可在“决定”页撤销。"
   },
   "cards": {
     "title": "复习",
@@ -583,7 +590,7 @@
     "advanced": "高级设置",
     "advanced_hint": "数据目录、模型、远程快照、复习上限。日常使用不需要动这里。",
     "inference_anthropic": "Anthropic API（Claude）",
-    "anthropic_hint": "判定（主题关系、上下位、复习题文字）每次一条短请求；主题关系、整理主题和主题树由会先查看资料库的 Claude agent 给出建议（审核队列 → 请 Claude 判断）。判断两条论断时，会发送各自背后几篇论文的证据句和适用范围。论文全文只在你把 PDF 拖进首页的\"让 Claude 读新论文\"时才会发出。安全回退已开启：被拒绝的请求会在同一次调用里改由回退模型完成。",
+    "anthropic_hint": "判定（主题关系、上下位、复习题文字）每次一条短请求；主题关系、整理主题和主题树由会先查看资料库的 Claude agent 给出建议（审核队列 → 请 Claude 判断）。判断两条论断时，会发送各自背后几篇论文的证据句和适用范围。论文全文只在你于首页“让 Claude 读新论文”里确认文件并点“开始阅读”后才会发出。安全回退已开启：被拒绝的请求会在同一次调用里改由回退模型完成。",
     "anthropic_model": "模型",
     "anthropic_key": "API 密钥",
     "anthropic_key_save": "保存密钥",
@@ -653,7 +660,20 @@
     },
     "rxf_version": "导出格式",
     "rxf_v1": "版本 1：一直使用的格式",
-    "rxf_v2": "版本 2：增加观察、限制、假设和触发问题"
+    "rxf_v2": "版本 2：增加观察、限制、假设和触发问题",
+    "reading": "阅读论文",
+    "reading_mode": "默认阅读方式",
+    "reading_max_calls": "每篇论文请求上限",
+    "reading_max_calls_hint": "修正和重试都计入。",
+    "reading_max_tokens": "每篇论文 token 上限",
+    "reading_max_tokens_hint": "每次请求前按估算检查。",
+    "prompts": "聊天用的阅读提示词",
+    "prompts_hint": "独立阅读要放在 Project 之外的新对话里，这样它不知道你的资料库。结果可在论文页作为文件添加。",
+    "prompt": {
+      "open-reading-v1": "复制独立阅读",
+      "deep-review-v3": "复制结构化深读（v3）",
+      "deep-review-v2": "复制旧版深读（v2）"
+    }
   },
   "lang": {
     "short_en": "EN",
@@ -884,8 +904,8 @@
     "role": {
       "main": "论文",
       "report": "报告",
-      "open_report": "独立阅读",
-      "supplement": "补充材料"
+      "supplement": "补充材料",
+      "open_notes": "独立阅读"
     },
     "only_rxf": "当前只有 RXF。添加 PDF、报告或补充材料后，也能检索它们的正文。",
     "none_here": "当前只有 RXF，还没有这类文件。可以在论文页添加。",
@@ -920,7 +940,8 @@
       "empty": "{{file}} 是空文件。",
       "main_not_pdf": "{{file}} 不是 PDF。",
       "too_large": "{{file}} 太大。"
-    }
+    },
+    "by_hand": "手动添加，未核实是否独立阅读"
   },
   "origin_of": {
     "paper": "原文",
@@ -983,5 +1004,154 @@
     "none": "这次导出没有带复习卡。",
     "make": "为本次导入补卡",
     "done": "已补卡，可在“决定”里撤销。"
+  },
+  "read": {
+    "more_files": "继续添加…",
+    "skipped": "未添加，格式不支持：{{files}}",
+    "belongs": "{{name}} 是什么",
+    "choose_paper": "属于哪篇论文…",
+    "a_paper": "单独一篇论文",
+    "part_of": "{{name}} 的补充材料",
+    "remove": "从列表移除 {{name}}",
+    "how": "阅读方式",
+    "mode": {
+      "legacy": "沿用原流程",
+      "open": "独立阅读",
+      "deep": "结构化深读",
+      "dual": "双路阅读并比对"
+    },
+    "mode_hint": {
+      "legacy": "用原来的提示词深读，导出 RXF v1。",
+      "open": "不给它看资料库和分类，由它自己决定哪些地方值得留书签。导出轻量 RXF v2。",
+      "deep": "顺着论文自身的论证走：证据、边界、逻辑跳跃、可复用资产。导出 RXF v2。",
+      "dual": "两次互不知情的阅读，再对照原文逐条核实。请求更多；无法判定的内容进入你的审核队列。"
+    },
+    "estimate": "论文 {{papers}} 篇，约 {{requests}} 次请求；需要修正时，每篇最多 {{most}} 次。",
+    "sent": "上面列出的文件和你的词表会发送给 Anthropic API。",
+    "unassigned": "请选择这些文件属于哪篇论文：{{files}}",
+    "start": "开始阅读",
+    "clear": "取消",
+    "state": {
+      "done": "已存入",
+      "needs_review": "已存入，有待核实",
+      "duplicate": "资料库已有",
+      "invalid": "未存入",
+      "partial": "只完成一部分",
+      "cancelled": "已停止",
+      "unknown_outcome": "结果未知",
+      "failed": "失败"
+    },
+    "stage_state": {
+      "done": "已完成",
+      "now": "进行中",
+      "stopped": "停在这里",
+      "todo": "未开始"
+    },
+    "kept": "已完成的部分已保存，不会重新发送。",
+    "go_on": "继续",
+    "try_again": "重试",
+    "send_again": "重新发送",
+    "stop": "停止",
+    "give_up": "放弃",
+    "alone": {
+      "open": "只存入独立阅读",
+      "review": "只存入结构化深读"
+    },
+    "alone_hint": "不做另一路阅读和比对；论文页会注明。",
+    "reduced": "只采用了“{{which}}”。原因：{{why}}",
+    "questions": "待核实 {{n}} 条",
+    "used": "请求 {{n}} 次 · 输入 {{input}}、输出 {{output}} tokens",
+    "not_attached": "已阅读，但未能附加到论文：{{files}}",
+    "why": {
+      "budget_calls": "超出每篇论文 {{limit}} 次请求的上限，可在设置中调整。",
+      "budget_tokens": "再发一次请求会超出每篇论文的 token 上限，可在设置中调整。",
+      "truncated": "回答被截断，没有采用。",
+      "refusal": "模型拒绝处理这份内容。",
+      "empty": "回答是空的。",
+      "bad_answer": "回答的格式无法解析。",
+      "invalid": "导出的内容修正一次后仍未通过校验。",
+      "cancelled": "已按你的要求停止。",
+      "unknown_outcome": "请求发出后连接中断，可能已经处理并计费。除非你确认，否则不会自动重发。",
+      "connection": "连不上 Anthropic API，没有发送任何内容。",
+      "auth": "API 密钥被拒绝，请在设置中检查。",
+      "permission": "这个 API 密钥无权使用该模型。",
+      "model_not_found": "设置中的模型不存在，或你无权使用。",
+      "too_large": "文件太大，一次请求装不下。",
+      "rate_limit": "连续三次触发 API 限流，请稍后重试。",
+      "server": "Anthropic API 连续三次出现服务端错误，请稍后重试。",
+      "bad_request": "API 不接受这次请求。",
+      "upload": "PDF 上传失败。",
+      "error": "意外错误，详情见日志。",
+      "staged_file_gone": "等待处理的文件副本已不在，请重新选择文件。",
+      "staged_file_changed": "等待处理的文件副本被改动过，请重新选择文件。",
+      "not_stopped": "这次阅读还在进行。",
+      "no_such_reading": "那一路阅读没有完成。",
+      "reader_unavailable": "设置中没有启用 Claude 阅读。",
+      "not_pdf": "论文必须是 PDF。",
+      "bad_manifest": "文件对应关系无效，请重新选择。",
+      "is_the_paper": "{{file}} 就是论文本身。",
+      "attachment_format": "{{file}}：不支持这种格式。",
+      "not_assigned": "有文件没有对应的论文。",
+      "doc_taken": "有两个文件重名。"
+    }
+  },
+  "reading": {
+    "title_two": "双路阅读比对",
+    "title_open": "独立阅读",
+    "title_one": "阅读记录",
+    "open_points": "待核实 {{n}} 条",
+    "from_open": "独立阅读",
+    "from_deep": "结构化深读",
+    "judgement": "它的判断",
+    "basis": "依据",
+    "notes": "原始记录（{{n}}）",
+    "went_to": "去向",
+    "asked": "你的审核队列",
+    "answered": "你的回答：{{answer}}",
+    "nowhere": "未采纳",
+    "path": {
+      "issues": "论文的问题清单",
+      "tldr": "摘要"
+    },
+    "coverage": {
+      "both": "两路都有",
+      "open_only": "只有独立阅读发现",
+      "deep_only": "只有结构化深读发现"
+    },
+    "verdict": {
+      "kept": "保留",
+      "merged": "合并",
+      "kept_separate": "分开保留",
+      "conflict": "冲突",
+      "unverified": "未核实",
+      "unsupported": "论文不支持"
+    },
+    "reason": {
+      "conflict": "两路说法相反",
+      "unverified": "未核实",
+      "not_grouped": "比对时漏掉",
+      "used_twice": "被重复使用",
+      "no_place": "没有给出原文位置",
+      "place_not_found": "给出的位置在论文中找不到",
+      "quote_not_found": "引文在论文中找不到",
+      "not_exported": "导出时遗漏",
+      "not_separated": "两点被导出成一条",
+      "exported_anyway": "尚未确定却已入库",
+      "no_source": "不是来自任何一路阅读"
+    },
+    "check": {
+      "not_found": "论文中找不到",
+      "unchecked": "位置未核对",
+      "quote": "引文未找到"
+    },
+    "nothing": "这次阅读没有留下书签。",
+    "unmapped": "导出里有、两路阅读都没有",
+    "not_covered": "未读或未提供",
+    "unreadable": "无法核对位置，文件没有文字层：{{files}}",
+    "text": {
+      "open": "独立阅读原文",
+      "review": "结构化深读原文"
+    },
+    "checked_note": "程序只核对了位置是否存在；它是否支持该说法，是模型的判断。"
   }
 }

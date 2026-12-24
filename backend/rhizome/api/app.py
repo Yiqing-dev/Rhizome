@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import secrets
@@ -10,7 +11,7 @@ import threading
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Iterator, Literal
+from typing import Any, Callable, Iterator, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -128,6 +129,10 @@ class SecretBody(BaseModel):
     value: str | None = None  # None / empty removes the stored secret
 
 
+class ReadRetryBody(BaseModel):
+    only: Literal["open", "deep"] | None = None
+
+
 class SettingsPatch(BaseModel):
     language: str | None = None
     theme: str | None = None
@@ -142,6 +147,9 @@ class SettingsPatch(BaseModel):
     anthropic_model: str | None = None
     infer_on_import: bool | None = None
     agent_review_limit: int | None = Field(None, ge=1, le=500)
+    reading_mode: Literal["legacy", "open", "deep", "dual"] | None = None
+    reading_max_calls: int | None = Field(None, ge=1, le=50)
+    reading_max_tokens: int | None = Field(None, ge=20_000, le=20_000_000)
     local_llm_path: str | None = None
     backup_dir: str | None = None
     backup_keep_daily: int | None = None
@@ -320,53 +328,106 @@ def create_app(settings: Settings | None = None, read_only: bool = False, start_
     @app.get("/read/status", dependencies=A)
     def read_status() -> dict[str, Any]:
         from ..inference.reader import availability
+        from ..services.readings import options
 
-        return availability()
+        return {**availability(), **options()}
+
+    @app.get("/read/jobs", dependencies=A)
+    def read_jobs(s: Session = Depends(db)) -> dict[str, Any]:
+        """Readings under way, stopped ones that need the user, and those of the last day."""
+        from ..inference.reading_runs import recent_jobs
+
+        return {"jobs": [jobs.job_view(j) for j in recent_jobs(s)]}
+
+    @app.get("/read/prompts/{name}", dependencies=A, response_class=PlainTextResponse)
+    def read_prompt(name: str, lang: str | None = None) -> str:
+        """A reading prompt for a chat, whole."""
+        from ..inference.prompts import TEMPLATES, template
+
+        if name not in TEMPLATES:
+            raise HTTPException(404, _("api.not_found"))
+        return template(name, lang or ui_language(), chat=True)
+
+    @app.get("/read/runs/{run_id}", dependencies=A)
+    def read_run_details(run_id: str, s: Session = Depends(db)) -> dict[str, Any]:
+        """One reading with what it wrote and, for a dual one, how the two compare."""
+        from ..db.models import ReadingRun
+        from ..inference.reading_runs import details, details_of_export
+
+        run = s.get(ReadingRun, run_id)
+        found = details(s, run) if run is not None else details_of_export(s, run_id)
+        if found is None:
+            raise HTTPException(404, _("api.not_found"))
+        return found
 
     @app.post("/read", dependencies=W)
     async def read_papers(request: Request, s: Session = Depends(db)) -> dict[str, Any]:
-        """Stage PDFs and queue one read_paper job per file (inference/reader.py): identify, check
-        the library, review, export RXF, validate, ingest."""
-        import uuid
-
+        """Queue one reading per paper (inference/reader.py): identify, check the library, read, export
+        RXF, validate, ingest. ``files``; optional ``mode`` (else the setting), ``force``, ``request_id`` (the same
+        one again gives the same jobs) and ``manifest``, which says by position which files belong together:
+        {"papers": [{"main": 0, "attachments": [{"file": 1, "doc": "si1", "role": "supplement"}]}]}."""
         from ..inference.reader import availability
+        from ..services import readings
 
         avail = availability()
         if not avail["enabled"]:
             raise HTTPException(409, {"code": "reader_unavailable", "reason": avail["reason"]})
         form = await request.form()
         force = str(form.get("force", "")).lower() in ("1", "true")
-        batch_dir = get_settings().data_dir / "reads" / uuid.uuid4().hex[:12]
-        queued, skipped = [], []
-        for f in form.getlist("files"):
-            if isinstance(f, str):
-                continue
-            data = await f.read()
-            name = Path(f.filename or "paper.pdf").name
-            if not data.startswith(b"%PDF"):
-                skipped.append(name)
-                continue
-            batch_dir.mkdir(parents=True, exist_ok=True)
-            target = batch_dir / name
-            n = 1
-            while target.exists():
-                target = batch_dir / f"{Path(name).stem}-{n}{Path(name).suffix}"
-                n += 1
-            target.write_bytes(data)
-            queued.append(jobs.job_view(jobs.enqueue(s, "read_paper", {"path": str(target), "name": name, "force": force})))
-        if not queued:
-            raise HTTPException(422, {"code": "not_pdf", "skipped": skipped})
-        return {"jobs": queued, "skipped": skipped}
+        files = [(Path((f.filename or "paper.pdf").replace("\\", "/")).name or "paper.pdf", await f.read())
+                 for f in form.getlist("files") if not isinstance(f, str)]
+        try:
+            manifest = json.loads(str(form["manifest"])) if form.get("manifest") else None
+        except ValueError:
+            raise HTTPException(422, {"code": "bad_manifest"})
+        return await run_in_threadpool(lambda: _reading(s, lambda: readings.start(
+            s, files, mode=str(form.get("mode") or "") or None, force=force, request_id=str(form.get("request_id") or "") or None, manifest=manifest)))
 
-    @app.post("/read/{job_id}/force", dependencies=W)
-    def read_force(job_id: int, s: Session = Depends(db)) -> dict[str, Any]:
-        """Read a paper the library already has anyway (a second export of the same work)."""
+    def _reading(s: Session, act: Callable[[], Any]) -> Any:
+        from ..services.readings import ReadingRefused
+
+        try:
+            return act()
+        except ReadingRefused as e:
+            s.rollback()
+            raise HTTPException(e.status, {"code": e.code, **e.detail})
+
+    def _read_job(s: Session, job_id: int) -> Job:
         j = s.get(Job, job_id)
         if j is None or j.kind != "read_paper":
             raise HTTPException(404, _("api.not_found"))
-        if not Path(str((j.payload or {}).get("path", ""))).exists():
-            raise HTTPException(409, {"code": "staged_file_gone"})
-        return jobs.job_view(jobs.enqueue(s, "read_paper", {**j.payload, "force": True}))
+        return j
+
+    @app.post("/read/{job_id}/force", dependencies=W)
+    def read_force(job_id: int, s: Session = Depends(db)) -> dict[str, Any]:
+        """Read a paper the library already has anyway (a second export of the same work), the same way and
+        with the same attachments."""
+        from ..services import readings
+
+        j = _read_job(s, job_id)
+        if not (j.payload or {}).get("run"):  # queued by a version without runs
+            if not Path(str((j.payload or {}).get("path", ""))).exists():
+                raise HTTPException(409, {"code": "staged_file_gone"})
+            return jobs.job_view(jobs.enqueue(s, "read_paper", {**j.payload, "force": True}))
+        return jobs.job_view(_reading(s, lambda: readings.read_again(s, j)))
+
+    @app.post("/read/{job_id}/retry", dependencies=W)
+    def read_retry(job_id: int, body: ReadRetryBody | None = None, s: Session = Depends(db)) -> dict[str, Any]:
+        """Go on with a reading that stopped: only what is missing is sent. ``only`` settles for the one of two
+        readings that succeeded."""
+        from ..services import readings
+
+        j = _read_job(s, job_id)
+        return jobs.job_view(_reading(s, lambda: readings.go_on(s, j, body.only if body else None)))
+
+    @app.post("/read/{job_id}/dismiss", dependencies=W)
+    def read_dismiss(job_id: int, s: Session = Depends(db)) -> dict[str, Any]:
+        """Give a stopped reading up: the copies of its files that wait here are removed."""
+        from ..services import readings
+
+        j = _read_job(s, job_id)
+        _reading(s, lambda: readings.dismiss(s, j))
+        return {"ok": True}
 
     @app.get("/import/active", dependencies=A)
     def import_active(s: Session = Depends(db)) -> dict[str, Any]:

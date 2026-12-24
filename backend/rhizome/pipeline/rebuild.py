@@ -217,7 +217,8 @@ def rebuild(s: Session, backup: bool = True, force: bool = False, progress: Prog
     current = s.execute(select(Extraction).where(Extraction.is_current).order_by(Extraction.id)).scalars().all()
     # pass 1: paper-level extractions; pass 2 (after decisions, which may create topics): retro tags
     for phase in (("rxf", "openalex"), ("retro_tag",)):
-        for ex in (x for x in current if x.kind in phase):
+        # entries added to a paper follow its exports: an export taken in later still defines the paper
+        for ex in sorted((x for x in current if x.kind in phase), key=lambda x: ((x.meta or {}).get("scope") == "supplement", x.id)):
             try:
                 out = materialize(g, ex)
                 n += 1
@@ -243,12 +244,13 @@ def rebuild(s: Session, backup: bool = True, force: bool = False, progress: Prog
     promoted = promote_topics(g)
     s.flush()
     from .. import jobs
-    from ..services import documents
+    from ..services import documents, review
     from .materialize import reconcile_cards
 
     cards = reconcile_cards(g)
     evidence = rebuild_records(g)
     remove_inactive(g)
+    review.follow_exports(s)
     if documents.due(s):  # passages without a vector of the (new) model: words find them meanwhile
         jobs.enqueue(s, "index_documents", {})
     pruned = prune_vector_cache(s)

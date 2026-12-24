@@ -82,6 +82,9 @@ msgstr "The file is too large."
 msgid "doc.unreadable"
 msgstr "The file is damaged or cannot be read."
 
+msgid "review.no_place"
+msgstr "place not given"
+
 msgid "rxf.fix.empty"
 msgstr "write the content, or leave {field} out where it is optional."
 

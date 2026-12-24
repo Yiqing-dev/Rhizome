@@ -67,7 +67,7 @@ def main(ctx: typer.Context, data_dir: Optional[Path] = typer.Option(None, envva
 # Commands that change the library or need it to be the real one: refused in snapshot mode.
 WRITE_COMMANDS = frozenset({"serve", "mcp", "watch", "ingest", "decide", "undo", "retract", "reject", "rename", "alias",
                             "merge", "topic", "rebuild", "nightly", "enrich", "snapshot", "sync", "data-dir",
-                            "backups", "restore", "backup", "review", "gc", "edit", "recover", "attach", "reindex"})
+                            "backups", "restore", "backup", "review", "gc", "edit", "recover", "attach", "reindex", "read"})
 
 
 def _require_writable() -> None:
@@ -1104,44 +1104,107 @@ def settings_secret(name: str, clear: bool = typer.Option(False, "--clear", help
 
 
 @app.command("read")
-def read_cmd(pdfs: list[Path] = typer.Argument(..., help="PDF files"),
-             force: bool = typer.Option(False, "--force", help="Read a paper the library already has")) -> None:
-    """Read new papers with the Anthropic API: identify, skip what the library has, review, export
-    RXF, validate and ingest. Needs the Anthropic backend selected and a key (rhz settings secret)."""
+def read_cmd(pdfs: Optional[list[Path]] = typer.Argument(None, help="PDF files"),
+             force: bool = typer.Option(False, "--force", help="Read a paper the library already has"),
+             mode: Optional[str] = typer.Option(None, help="legacy | open | deep | dual (default: the reading_mode setting)"),
+             supplement: Optional[list[Path]] = typer.Option(None, "--supplement", help=(
+                 "A file of the same paper (PDF, md, txt, csv, tsv), read with it; repeat for more. One PDF only")),
+             resume: Optional[int] = typer.Option(None, "--resume", help="Go on with a stopped reading (its job number)")) -> None:
+    """Read new papers with the Anthropic API: identify, skip what the library has, read, export RXF,
+    validate and ingest. Needs the Anthropic backend selected and a key (rhz settings secret). dual reads
+    a paper twice, independently, and compares: about five requests instead of three."""
+    from .db.models import Job
     from .db.session import session_scope
-    from .inference.reader import ReaderError, ReaderUnavailable, availability, read_paper
+    from .inference.reader import availability
+    from .services.readings import ReadingRefused, go_on, start
 
     _require_writable()
+    pdfs, supplement = pdfs or [], supplement or []
+    if (resume is None) == (not pdfs) or (supplement and len(pdfs) != 1):
+        typer.secho("give PDF files, or --resume with a job number; --supplement goes with exactly one PDF", fg="red", err=True)
+        raise typer.Exit(2)
     avail = availability()
     if not avail["enabled"]:
         typer.secho(f"reader unavailable: {avail['reason']}", fg="red", err=True)
         raise typer.Exit(2)
     failed = 0
-    for path in pdfs:
-        typer.echo(f"== {path.name}")
+    for path in pdfs or [None]:
+        typer.echo(f"== {path.name if path else f'job {resume}'}")
         try:
             with session_scope() as s:
-                out = read_paper(s, path.read_bytes(), path.name, force=force,
-                                 progress=lambda step: typer.echo(f"   {step}…", err=True))
-        except (ReaderError, ReaderUnavailable) as e:
-            failed += 1
-            typer.secho(f"   failed: {e}", fg="red", err=True)
-            continue
+                if path is None:
+                    old = s.get(Job, resume)
+                    if old is None or old.kind != "read_paper":
+                        raise ReadingRefused("no_such_reading")
+                    job_id = go_on(s, old).id
+                else:
+                    files = [(p.name, p.read_bytes()) for p in (path, *supplement)]
+                    manifest = {"papers": [{"main": 0, "attachments": [{"file": i} for i in range(1, len(files))]}]}
+                    job_id = start(s, files, mode=mode, force=force, manifest=manifest)["jobs"][0]["id"]
+        except ReadingRefused as e:
+            typer.secho(f"   refused: {e.code}{' ' + json.dumps(e.detail, ensure_ascii=False) if e.detail else ''}", fg="red", err=True)
+            raise typer.Exit(2) from None
+        out = _read_now(job_id)
         if _state["json"]:
             typer.echo(json.dumps(out, ensure_ascii=False, indent=2))
+        u = out.get("usage") or {}
+        ok = out["status"] in ("done", "needs_review", "duplicate")
+        failed += not ok
+        if _state["json"]:
             continue
-        u = out.get("usage", {})
         if out["status"] == "duplicate":
             typer.echo(f"   already in the library: {out['work']['name']} ({out['work']['key']})")
         elif out["status"] == "invalid":
-            failed += 1
             typer.secho("   the export did not validate:", fg="red")
-            typer.echo(out["errors"])
-        else:
+            typer.echo(out.get("errors"))
+        elif ok:
             typer.echo(f"   ingested {out['work']['key']}")
-        typer.echo(f"   tokens: {u.get('input', 0)} in / {u.get('output', 0)} out / {u.get('cache_read', 0)} cached")
+            if out.get("review_items"):
+                typer.echo(f"   {out['review_items']} point(s) to check: rhz queue --kind evidence_review")
+        else:
+            typer.secho(f"   {out['status']}: {out.get('error_code') or out.get('error')}", fg="red", err=True)
+            typer.echo(f"   go on with: rhz read --resume {job_id}", err=True)
+        typer.echo(f"   {u.get('calls', 0)} requests, tokens: {u.get('input', 0)} in / {u.get('output', 0)} out / {u.get('cache_read', 0)} cached")
     if failed:
         raise typer.Exit(1)
+
+
+def _read_now(job_id: int) -> dict[str, Any]:
+    """Run a queued reading here and say where it is; the running app may have taken it already."""
+    import threading
+    import time
+
+    from . import jobs
+    from .db.models import Job
+    from .db.session import session_scope
+
+    over = threading.Event()
+
+    def follow() -> None:
+        last = None
+        while not over.wait(0.3):
+            with session_scope(read_only=True) as s:
+                step = (jobs.progress_of(s, job_id) or {}).get("step")
+            if step and step != last:
+                typer.echo(f"   {step}…", err=True)
+                last = step
+
+    t = threading.Thread(target=follow, daemon=True)
+    t.start()
+    try:
+        jobs.run_job(job_id)
+        while True:
+            with session_scope(read_only=True) as s:
+                j = s.get(Job, job_id)
+                assert j is not None
+                if j.status == "done":
+                    return dict(j.result or {})
+                if j.status == "failed":
+                    return {"status": "failed", "error": (j.error or "").splitlines()[0][:300], "usage": (jobs.job_view(j).get("run") or {}).get("usage")}
+            time.sleep(1.0)
+    finally:
+        over.set()
+        t.join(2)
 
 
 @settings_app.command("test-anthropic")

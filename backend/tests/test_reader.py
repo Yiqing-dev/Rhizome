@@ -130,7 +130,9 @@ def test_read_routes_stage_pdfs_and_queue_jobs(settings, session, monkeypatch, t
     app = create_app(settings, start_worker=False)
     c = TestClient(app)
     c.headers["Authorization"] = f"Bearer {app.state.token}"
-    assert c.get("/read/status").json() == {"enabled": False, "reason": "backend"}
+    status = c.get("/read/status").json()
+    assert status["enabled"] is False and status["reason"] == "backend"
+    assert status["mode"] == "legacy" and status["modes"][0] == {"mode": "legacy", "steps": list(reader.STEPS), "calls": 3}
     assert c.get("/stats").json()["reader"]["reason"] == "backend"
     r = c.post("/read", files=[("files", ("a.pdf", PDF, "application/pdf"))])
     assert r.status_code == 409 and r.json()["detail"]["reason"] == "backend"
@@ -147,24 +149,47 @@ def test_read_routes_stage_pdfs_and_queue_jobs(settings, session, monkeypatch, t
     assert c.post("/read", files=[("files", ("x.txt", b"no", "text/plain"))]).status_code == 422
 
     # running the job: the handler reads the staged file, reports progress, and removes it when done
+    import anthropic
+
     from rhizome import jobs
 
-    def fake_read(s, pdf, name, *, force=False, progress=None, **kw):
-        assert pdf == PDF and name == "a.pdf"
-        progress("review")
-        return {"status": "done", "work": {"id": 1, "key": "work:x"}, "paper": {"title": "T"}, "usage": {}}
-
-    monkeypatch.setattr(reader, "read_paper", fake_read)
+    yaml = (EXAMPLES / "deep-with-ids.yaml").read_text("utf-8")
+    api = Client([IDENT, "report", yaml])
+    monkeypatch.setattr(anthropic, "Anthropic", lambda **kw: api)
     jid = body["jobs"][0]["id"]
     assert jobs.run_job(jid).status == "done"
+    assert api.calls[0]["messages"][0]["content"][0]["title"] == "a.pdf"
     with jobs.session_scope() as s2:
         j = s2.get(Job, jid)
-        assert j.result["status"] == "done" and jobs.progress_of(s2, jid)["step"] == "review"
+        assert j.result["status"] == "done" and jobs.progress_of(s2, jid)["step"] == "ingest"
+        doi = j.result["paper"]["doi"]
     assert not paths[0].exists() and paths[1].exists()
     # a duplicate keeps its file so "read anyway" can re-queue it
+    api.answers = [{**IDENT, "doi": doi}]
+    assert jobs.run_job(body["jobs"][1]["id"]).result["status"] == "duplicate" and paths[1].exists()
     fj = c.post(f"/read/{body['jobs'][1]['id']}/force").json()
     assert fj["payload"]["force"] is True and fj["payload"]["path"] == str(paths[1])
+    assert c.post(f"/read/{body['jobs'][1]['id']}/force").json()["id"] == fj["id"]  # a double click reads it once
     assert c.post(f"/read/{jid}/force").status_code == 409  # its file is gone
+
+
+def test_a_read_queued_by_an_older_version_still_runs(settings, session, monkeypatch, tmp_path):
+    """Its job names a file and no run."""
+    import anthropic
+
+    from rhizome import jobs
+
+    path = tmp_path / "waiting" / "old.pdf"
+    path.parent.mkdir()
+    path.write_bytes(PDF)
+    job = jobs.enqueue(session, "read_paper", {"path": str(path), "name": "old.pdf", "force": False})
+    session.commit()
+    api = Client([IDENT, "report", (EXAMPLES / "deep-with-ids.yaml").read_text("utf-8")])
+    monkeypatch.setattr(anthropic, "Anthropic", lambda **kw: api)
+    monkeypatch.setattr(reader, "availability", lambda: {"enabled": True, "reason": None, "model": "m"})
+    done = jobs.run_job(job.id)
+    assert done.status == "done" and done.result["status"] == "done" and len(api.calls) == 3
+    assert not path.exists()
 
 
 def test_a_big_pdf_goes_through_the_files_api_and_is_deleted_after(settings, session):

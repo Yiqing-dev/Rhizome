@@ -32,8 +32,9 @@ log = logging.getLogger(__name__)
 META_KEY = "snapshot_meta"
 STALE_AFTER = timedelta(days=7)
 # Never in a snapshot: what only the app needs, and what may hold a file's text or a path here.
-LEFT_OUT = ("vector_cache", "access_log", "job")
+LEFT_OUT = ("vector_cache", "access_log", "job", "reading_run", "reading_stage")
 LEFT_OUT_KV = ("job:%", "import:%", "wanted_models", "chunk_version")
+LEFT_OUT_REVIEW = ("evidence_review", "reread")  # they quote what a reading wrote down
 
 
 def make_snapshot(settings: Settings, dst: Path) -> Path:
@@ -87,6 +88,7 @@ def _finish_snapshot(path: Path, head: str | None) -> None:
                 c.execute(f"delete from {table}")  # noqa: S608 - table name from a fixed list
         for like in LEFT_OUT_KV:
             c.execute("delete from kv where k like ?", (like,))
+        c.execute(f"delete from review_item where kind in ({','.join('?' * len(LEFT_OUT_REVIEW))})", LEFT_OUT_REVIEW)  # noqa: S608
         if "document_chunk" in have:
             marks = ",".join("?" * len(evidence_index.PASSAGES))
             c.execute(f"delete from document_chunk where source_kind in ({marks})", evidence_index.PASSAGES)  # noqa: S608

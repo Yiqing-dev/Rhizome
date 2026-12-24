@@ -8,7 +8,8 @@ from typing import Any
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from ..db.models import Edge, Entity, EntityAlias, ReviewItem, Work, utcnow
+from ..db.models import SOURCE_EDGE_TYPES, Edge, Entity, EntityAlias, Extraction, ReviewItem, Work, utcnow
+from ..i18n import _
 from ..pipeline import decisions
 from ..pipeline.graph import Graph
 
@@ -19,7 +20,9 @@ ACTIONS = {
     "retro_tag": ("about", "applicable_to", "none", "skip"),
     "synthesis": ("useful", "useless", "skip"),
     "suggestion": ("apply", "skip"),  # an edit proposed by the topic organiser: one decision
+    "evidence_review": ("observation", "idea", "reject", "skip"),  # a point a reading could not settle
 }
+IN_LIBRARY_ACTIONS = ("keep", "reject", "skip")  # the point is in the paper's export already
 # Two claims: a wrong merge mixes the evidence of two findings, so the first (default) choice keeps
 # them apart, and "they contradict" is an answer too.
 CLAIM_ACTIONS = ("distinct", "contradict", "merge", "skip")
@@ -28,6 +31,8 @@ CLAIM_ACTIONS = ("distinct", "contradict", "merge", "skip")
 def actions_for(it: ReviewItem) -> tuple[str, ...]:
     if it.kind == "merge" and (it.payload or {}).get("type") == "claim":
         return CLAIM_ACTIONS
+    if it.kind == "evidence_review" and (it.payload or {}).get("entities"):
+        return IN_LIBRARY_ACTIONS
     return ACTIONS.get(it.kind, ("skip",))
 
 
@@ -98,7 +103,9 @@ def apply_agent(s: Session, min_confidence: float = APPLY_MIN) -> dict[str, Any]
 def _context(g: Graph, it: ReviewItem) -> dict[str, Any]:
     """Both sides' aliases, definition and three representative connections (cheap queries: a
     queue page asks for this for every item, and a side may be a hub with thousands of edges)."""
-    ctx = {}
+    ctx: dict[str, Any] = {}
+    if it.kind == "evidence_review":
+        return _reading_context(g, it)
     for side in ("a", "b", "key", "claim", "topic", "new_claim"):
         key = it.payload.get(side)
         if not isinstance(key, str):
@@ -120,6 +127,14 @@ def _context(g: Graph, it: ReviewItem) -> dict[str, Any]:
         if e.type == "claim":
             ctx[side]["statements"] = claim_statements(g, e)
     return ctx
+
+
+def _reading_context(g: Graph, it: ReviewItem) -> dict[str, Any]:
+    """The paper and what the point became in it, if anything."""
+    work = g.by_key(it.payload.get("work") or "")
+    found = [e for x in it.payload.get("entities") or [] if (e := g.by_key(x["key"])) is not None and e.status != "rejected"]
+    return {"work": {"id": work.id, "name": work.canonical_name} if work is not None else None,
+            "entities": [{"id": e.id, "name": e.canonical_name, "type": e.type} for e in found]}
 
 
 def claim_statements(g: Graph, claim: Entity, limit: int = 3) -> list[dict[str, Any]]:
@@ -145,6 +160,9 @@ def resolve(s: Session, item_id: int, action: str, note: str | None = None) -> d
     if action not in actions_for(it):
         raise ValueError(f"action {action} not valid for {it.kind}")
     g = Graph(s)
+    if not _still_stands(s, it):
+        it.status, it.resolved_at = "obsolete", utcnow()
+        return {"id": it.id, "status": it.status, "decision_id": None}
     p = dict(it.payload)
     # keys in the payload may have been merged since the item was queued: follow redirects, and
     # drop the item if both sides already ended up as one entity
@@ -166,13 +184,95 @@ def resolve(s: Session, item_id: int, action: str, note: str | None = None) -> d
     if it.status == "pending":
         it.status = "resolved"
     it.resolved_at = utcnow()
+    if it.kind in OF_AN_EXPORT:
+        it.payload = {**it.payload, "answer": action}  # shown next to the point it was about
+    if isinstance(made, dict):  # entries added to a paper: taken back by withdrawing them
+        return {"id": it.id, "status": it.status, "decision_id": None, **made}
     return {"id": it.id, "status": it.status, "decision_id": made.id if made else None}
+
+
+OF_AN_EXPORT = ("evidence_review",)  # questions about one export: they wait while it is withdrawn
+
+
+def _still_stands(s: Session, it: ReviewItem) -> bool:
+    if it.kind not in OF_AN_EXPORT:
+        return True
+    ex = s.get(Extraction, (it.payload or {}).get("extraction_id") or 0)
+    return ex is not None and ex.is_current
+
+
+def follow_exports(s: Session) -> int:
+    """Questions about a withdrawn export leave the queue and come back with it."""
+    n = 0
+    for it in s.execute(select(ReviewItem).where(ReviewItem.kind.in_(OF_AN_EXPORT),
+                                                 ReviewItem.status.in_(("pending", "withdrawn")))).scalars():
+        status = "pending" if _still_stands(s, it) else "withdrawn"
+        n += it.status != status
+        it.status = status
+    s.flush()
+    return n
+
+
+def _settle_reading(s: Session, g: Graph, it: ReviewItem, p: dict[str, Any], action: str, note: str | None) -> Any:
+    """What the user makes of a point a reading left open: an entry of the paper in its own right, or
+    nothing. What the export already says stays or is taken out of the graph."""
+    from ..pipeline import supplement
+
+    work = g.by_key(p["work"])
+    if work is None:
+        raise decisions.DecisionError(f"{p['work']} not found")
+    if action == "keep":
+        return None
+    if action == "reject":
+        made = None
+        for x in p.get("entities") or []:
+            e = g.by_key(x["key"])
+            if e is None or e.status == "rejected":
+                continue
+            edges = s.execute(select(Edge).where(Edge.dst == e.id, Edge.type.in_(SOURCE_EDGE_TYPES), Edge.status != "rejected")).scalars().all()
+            if all(ed.src == work.id for ed in edges):  # nobody else has it
+                made = decisions.record(g, "reject_entity", {"key": e.key})
+            else:
+                for ed in edges:
+                    if ed.src == work.id:
+                        made = decisions.record(g, "edge_status", {"src": work.key, "dst": e.key, "type": ed.type, "status": "rejected"})
+        return made
+    text = (note or "").strip() or p["statement"]
+    places = list(dict.fromkeys(r["locator"] for r in p.get("source_refs") or [] if r.get("locator")))
+    who = "user" if text != p["statement"] else "paper" if action == "observation" else "model"
+    context = "; ".join(dict.fromkeys(n["context"] for n in p.get("notes") or [] if n.get("context"))) or None
+    if action == "observation":
+        entry: dict[str, Any] = {"id": "o1", "text": text, "evidence": "; ".join(places) or _("review.no_place"), "origin": who,
+                                 **({"context": context} if context else {})}
+    else:
+        entry = {"id": "i1", "text": text, "origin": who, **({"evidence": "; ".join(places)} if places else {}),
+                 **({"original_context": context} if context else {})}
+    ref = _checked_ref(p.get("source_refs") or [])
+    if ref:
+        entry["source_ref"] = ref
+    ex = s.get(Extraction, p["extraction_id"])
+    out = supplement.add(s, work, {"observations" if action == "observation" else "ideas": [entry]},
+                         language=(ex.output or {}).get("language") or "en" if ex is not None else "en",
+                         prompt_version=ex.prompt_version if ex is not None else None,
+                         source={"review_item": it.id, "run": p.get("run"), "group": p.get("group"), "verdict": p.get("verdict"), "action": action})
+    if not out.ok:
+        raise decisions.DecisionError(out.report or "the entry was not accepted")
+    it.payload = {**it.payload, "added": out.extraction_id}
+    return {"extraction_id": out.extraction_id, "work_id": work.id, "new_entities": out.new_entities}
+
+
+def _checked_ref(refs: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The first place that was found in the paper's own text."""
+    r = next((r for r in refs if r.get("check") == "located"), None)
+    return {"doc": r["doc"], **({"page": r["page"]} if r.get("page") else {})} if r else None
 
 
 def _apply(s: Session, g: Graph, it: ReviewItem, p: dict[str, Any], action: str, note: str | None):
     made = None
     if action == "skip":
         it.status = "skipped"
+    elif it.kind == "evidence_review":
+        made = _settle_reading(s, g, it, p, action, note)
     elif it.kind == "merge":
         if action == "merge":
             made = decisions.record(g, "merge", {"from": p["a"], "into": p["b"]})
