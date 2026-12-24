@@ -49,6 +49,7 @@ class IngestResult:
     repairable: list[str] = field(default_factory=list)  # fixes that would make a failed file valid
     extraction_id: int | None = None  # the export this call stored, or the one it repeats
     pdf_attached: bool | None = None  # a re-sent export with its PDF: attached (True) or already had one (False)
+    attached: list[dict[str, Any]] = field(default_factory=list)  # supplements and reports that came with it
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -58,6 +59,7 @@ class IngestResult:
             "new_entities": self.new_entities, "related": self.related,
             "repairs": self.repairs, "repairable": self.repairable,
             "existing_exports": self.existing_exports, "replaced": self.replaced, "rebuild_job": self.rebuild_job,
+            **({"attached": self.attached} if self.attached else {}),
         }
 
 
@@ -363,8 +365,22 @@ def read_inbox_file(path: Path) -> tuple[str, bytes | None]:
 def ingest_path(s: Session, path: Path, repair: bool = False, replace: bool = False,
                 infer: bool | None = None) -> IngestResult:
     """Ingest an inbox file (and a same-named PDF). Does not move anything: the caller commits first."""
+    from ..services import documents
+
     text, pdf = read_inbox_file(path)
-    return ingest_text(s, text, path.name, pdf, repair=repair, replace=replace, infer=infer)
+    result = ingest_text(s, text, path.name, pdf, repair=repair, replace=replace, infer=infer)
+    if result.ok and result.work_id and (with_it := beside(path)):
+        result.attached = documents.attach_beside(s, result.work_id, [(p.name, p.read_bytes(), *at) for p, at in with_it.items()])
+    return result
+
+
+def beside(path: Path) -> dict[Path, tuple[str, str | None]]:
+    """Supplements and reports next to an export, by name (services/documents.companions); its PDF is
+    read with it."""
+    from ..services import documents
+
+    names = [p.name for p in path.parent.iterdir() if p.is_file()] if path.parent.is_dir() else []
+    return {path.with_name(n): at for n, at in sorted(documents.companions(path.name, names).items()) if at[0] != "main"}
 
 
 def file_done(path: Path, result: IngestResult | None, error: str | None = None) -> Path:
@@ -373,14 +389,15 @@ def file_done(path: Path, result: IngestResult | None, error: str | None = None)
     ok = result is not None and result.ok and error is None
     target = inbox / ("done" if ok else "error")
     target.mkdir(parents=True, exist_ok=True)
-    pdf_path = path.with_suffix(".pdf")
+    with_it = [path.with_suffix(".pdf"), *beside(path)]
     if path.parent.resolve() == target.resolve():  # retried from error/ and failed again: stays put
         dest = path
     else:
         dest = _unique(target / path.name)
         shutil.move(str(path), str(dest))
-        if pdf_path.exists():
-            shutil.move(str(pdf_path), str(_unique(target / pdf_path.name)))
+        for p in with_it:
+            if p.exists():
+                shutil.move(str(p), str(_unique(target / p.name)))
     report = error if error else (result.report if result is not None and not result.ok else None)
     stale = path.with_name(path.name + ".error.txt")  # retried from error/: the old report is obsolete
     if stale.exists() and stale != target / (dest.name + ".error.txt"):

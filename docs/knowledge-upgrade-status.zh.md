@@ -110,3 +110,39 @@
 - 比对清单以 JSON 存在 raw 里，由导出记录引用，不作为可检索文档：里面的内容已经在报告、独立阅读和条目中，重复索引会挤占结果。
 - `rhz read` 多了 `--resume`；接口多了 `/read/{job}/retry`、`/read/{job}/dismiss`、`/read/jobs`、`/read/runs/{run}`、`/read/prompts/{name}`。
 - `evidence_review` 的“否”对已入库条目的作用：只有本文提到时移除条目，其他论文也提到时只断开与本文的关联。
+
+## 阶段四（S4）：R08 原文与补充材料
+
+**结果**：论文 PDF、报告和多个补充材料（PDF、Markdown、TXT、CSV、TSV）都能检索，命中写明文件、章节、图表编号、页码或表格行号。解析只在本机进行，不发送任何内容；扫描页标为“没有文字”，不会自动送去识别。
+
+| 需求 | 主要文件 | 测试 |
+| --- | --- | --- |
+| R08 解析 | `pipeline/{pdf,chunking}.py` | `test_document_chunks`（页码、标题、图注、跨页表格、宽表格、行号、分块长度与重叠） |
+| R08 归属、中断与恢复 | `services/{documents,document_search,search,evidence_search}.py` | `test_document_links`（F1–F3）、`test_document_search`、`test_backups` |
+| 随导入一起存入附件 | `services/imports.py`、`pipeline/ingest.py`、`cli.py`、`api/app.py` | `test_imports` |
+| 打包 | `desktop/{rhz.spec,constraints.txt}`、`.github/workflows/release.yml`、`scripts/gen_third_party_notices.py` | 见下 |
+| 界面 | `Documents.tsx`、`SourceExcerpt.tsx`、`ImportOverlay.tsx` | 构建 + 浏览器导入 8 个文件并查看中/英、深/浅色与手机宽度截图 |
+
+| 检查 | 结果 |
+| --- | --- |
+| 20 篇开放获取的真实论文，对照出版社 XML | 19 篇可比（另 1 篇的 PDF 与 XML 语言不同）：正文覆盖率 0.90–1.00，章节标题 254/293（87%），图表编号 125/128；每篇解析 0.05–0.4 秒。论文文件不进仓库 |
+| 后端全部测试 | 594 通过，2 跳过 |
+| ruff、i18n、SPDX、版本一致性、前端构建 | 通过 |
+| 原 8 题 | Hit@1 = 8/8，MRR 1.0；`pseudotime`、`time-resolved sampling` 仍为第 1 位 |
+| 冻结版程序（Linux，PyInstaller），中文加空格路径 | 通过：离线导入 PDF 和 CSV，正文、图注、跨页表格、补充表格都能检索；快照只提示“原文留在原电脑上” |
+| 冻结版程序（Windows） | **未执行**：检查已写进发布流程，要等下次发布时在 Windows 上运行 |
+| 许可证检查 | 通过；PDFium 及其内含库的许可证文本随程序安装 |
+
+**文件名规则**（放进收件箱、拖入首页、`rhz ingest` 相同）：`lin.yaml` 旁边的 `lin.pdf` 是论文，`lin.md` 是报告，`lin.si1.pdf`、`lin.tableS2.csv` 是补充材料，`lin.open.md` 是独立阅读。只认这种写法；`lin_S1.pdf` 之类不猜，导入结果里会列为“跳过”。
+
+**测试中发现并修好的问题**
+
+- 宽表格的表头在每一段重复，搜一个列名会让同一文件刷屏。现在只在表头命中的段落合并成一条，摘录对准查询词。
+- 摘录窗口向前补上下文时，可能把命中的词挤出末尾，已修正。
+- 读到会让程序崩溃的文件时，重启后会反复崩溃。现在同一文件最多试两次，之后标明原因并跳过。
+
+**与规格不同之处**
+
+- PDF 解析用 `pypdfium2`（BSD-3/Apache-2.0），没有用 `pypdf`：同一篇 14 页论文 0.06 秒对 0.46 秒，而且能给出位置、字号和字重，标题、分栏和表格都靠这些判断。
+- 每个文件最多索引 4000 段；超出时在论文页写明“只检索前 N 段”。
+- `.xlsx`、`.docx` 等格式保存原件并标明不支持读取。

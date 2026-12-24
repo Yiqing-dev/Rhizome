@@ -53,6 +53,13 @@ function ResultRow({ r }: { r: ImportResult }) {
         {r.ok && r.work_id ? <a href={href(`entity/${r.work_id}`)} onClick={() => void dismiss()}>{t(r.duplicate ? "import.duplicate" : "import.open")}</a> : null}
       </div>
       {fixes && <div className="small muted">{t("home.repaired", { fixes })}</div>}
+      {r.attached?.length ? (
+        <div className="small muted">
+          {t("import.attached")} {r.attached.map((a, i) => (
+            <span key={a.name} className={a.ok ? "" : "danger"}>{i ? " · " : ""}{a.name} ({a.ok ? t(`docs.role.${a.role}`) : t(`docs.error.${a.code}`, { file: a.name, defaultValue: a.code ?? "" })})</span>
+          ))}
+        </div>
+      ) : null}
       {r.ok && <EarlierExports r={r} />}
       {r.ok && r.without_cards && r.work_key && r.rxf_sha && <CardOffer work={r.work_key} sha={r.rxf_sha} />}
       {!r.ok && r.report && <details><summary className="small">{t("home.show_report")}</summary><pre>{r.report}</pre></details>}

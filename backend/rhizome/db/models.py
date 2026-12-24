@@ -172,7 +172,8 @@ class DocumentLink(Base):
     name: Mapped[str] = mapped_column(Text)  # original file name, for display only
     mime: Mapped[str | None] = mapped_column(String(64))
     parent_sha: Mapped[str | None] = mapped_column(String(64))
-    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)  # ready | pending | missing | unsupported | error
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)  
+    # pending | ready | needs_ocr (no page has text) | encrypted | damaged | unsupported | missing | error
     detail: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # reason, pages, pages without text
     parser_version: Mapped[str | None] = mapped_column(String(64))
     generation: Mapped[int] = mapped_column(Integer, default=0)  # how often its text was taken in

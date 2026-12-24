@@ -11,6 +11,17 @@ const POLL_MS = 2000;
 
 type T = (k: string, o?: Record<string, unknown>) => string;
 
+/** 1, 2, 3, 7 as "1–3, 7". */
+function ranges(pages: number[]): string {
+  const out: [number, number][] = [];
+  for (const p of pages) {
+    const last = out[out.length - 1];
+    if (last && p === last[1] + 1) last[1] = p;
+    else out.push([p, p]);
+  }
+  return out.map(([a, b]) => (a === b ? `${a}` : `${a}–${b}`)).join(", ");
+}
+
 /** What became of a file, with the reason when its text could not be read. */
 export function statusText(d: DocumentView, t: T): string {
   const x = d.detail ?? {};
@@ -18,7 +29,9 @@ export function statusText(d: DocumentView, t: T): string {
   if (x.reason && d.status !== "ready") parts.push(t(`docs.why.${x.reason}`, { defaultValue: String(x.reason) }));
   if (d.status === "ready" && x.passages !== undefined) parts.push(t("docs.passages", { n: x.passages }));
   if (x.pages) parts.push(t("docs.pages", { n: x.pages }));
-  if (x.unread_pages?.length) parts.push(t("docs.unread_pages", { pages: x.unread_pages.join(", ") }));
+  if (x.rows) parts.push(t("docs.rows", { n: x.rows }));
+  if (x.unread_pages?.length && d.status === "ready") parts.push(t("docs.unread_pages", { pages: ranges(x.unread_pages) }));
+  if (x.left_out) parts.push(t("docs.left_out", { n: x.passages }));
   return parts.join(" · ");
 }
 

@@ -165,7 +165,7 @@
     "tile_delta": "最近 {{days}} 天 +{{n}}",
     "tile_flat": "最近 {{days}} 天没有新增",
     "drop_title": "把 RXF 文件拖到这里，或点击选择",
-    "drop_sub": "可多个，可附同名 PDF",
+    "drop_sub": "可多个。同名文件一起存入：lin.pdf、lin.md（报告）、lin.si1.pdf（补充材料）",
     "inbox_empty": "收件箱为空",
     "inbox_waiting": "收件箱里有 {{n}} 个文件等待处理",
     "read_blurb": "选 PDF，有补充材料就一起选。发送给 Anthropic API 之前，会先列出要发送的内容。",
@@ -804,7 +804,7 @@
     "done": "完成",
     "close": "关闭",
     "summary": "成功导入 {{ok}} 个，失败 {{failed}} 个",
-    "skipped": "跳过 {{n}} 个非 RXF 文件：{{files}}",
+    "skipped": "跳过 {{n}} 个文件（不是 RXF，文件名也没有对应的 RXF）：{{files}}",
     "interrupted": "导入在全部文件完成前中断了",
     "cancel": "取消导入",
     "cancelling": "正在取消，当前文件处理完即停…",
@@ -817,7 +817,8 @@
     "duplicate": "库里已有",
     "existing": "这篇论文之前已有 {{n}} 份导出，两份都保留。",
     "replace": "用这份替换旧的",
-    "replaced": "已撤回 {{n}} 份旧导出，正在重算；可在“决策记录”里撤销。"
+    "replaced": "已撤回 {{n}} 份旧导出，正在重算；可在“决策记录”里撤销。",
+    "attached": "一并存入："
   },
   "claim": {
     "key": "证据：",
@@ -896,7 +897,8 @@
     "index_unread": "读不出文字的文件：{{n}} 个，原因见论文页。",
     "index_words_only": "向量尚未算好、暂时只能按原词找到的条目：{{n}} 条",
     "line": "第 {{n}} 行",
-    "row": "表格第 {{n}} 行"
+    "row": "表格第 {{n}} 行",
+    "columns": "第 {{n}} 列"
   },
   "docs": {
     "title": "文件",
@@ -920,7 +922,7 @@
     "status": {
       "pending": "读取中",
       "ready": "可检索",
-      "needs_ocr": "扫描件，没有文字",
+      "needs_ocr": "扫描页，没有文字；没有发送到任何地方识别",
       "unsupported": "已保存，但不能检索",
       "encrypted": "有密码保护",
       "damaged": "文件损坏",
@@ -933,15 +935,27 @@
       "too_large": "文件太大",
       "format": "暂不支持读取这种格式",
       "file_missing": "数据目录里的文件被移动或删除",
-      "failed": "读取时出错，不影响其他文件"
+      "failed": "读取时出错，不影响其他文件",
+      "empty": "里面没有文字",
+      "not_a_table": "无法分出行列",
+      "unreadable": "内容无法读取",
+      "crashed": "读取它两次导致程序中断，已不再尝试",
+      "reader_missing": "这次安装缺少 PDF 读取组件"
     },
     "error": {
       "bad_role": "请选择文件类型。",
       "empty": "{{file}} 是空文件。",
       "main_not_pdf": "{{file}} 不是 PDF。",
-      "too_large": "{{file}} 太大。"
+      "too_large": "{{file}} 太大。",
+      "not_a_paper": "只能给论文添加文件。",
+      "is_the_paper": "{{file}} 就是论文本身。",
+      "doc_taken": "{{file}} 与这篇论文的另一个文件重名。",
+      "bad_doc": "{{file}}：文件代号只能包含字母、数字、- 和 _。",
+      "no_files": "请选择文件。"
     },
-    "by_hand": "手动添加，未核实是否独立阅读"
+    "by_hand": "手动添加，未核实是否独立阅读",
+    "rows": "{{n}} 行",
+    "left_out": "文件很大：只检索前 {{n}} 段"
   },
   "origin_of": {
     "paper": "原文",

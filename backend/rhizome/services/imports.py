@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Imports from the app (drop zone / file picker) as one server-side batch with visible progress.
 
-The files are uploaded once into ``<data>/imports/<batch>/``, paired (RXF by content, a PDF by the
-same file stem), and a worker job ingests them one by one. Progress lives in the KV table, so the
+The files are uploaded once into ``<data>/imports/<batch>/``, paired (RXF by content; its PDF, report and
+supplements by their names, see services/documents.companions), and a worker job ingests them one by one. Progress lives in the KV table, so the
 UI can always find it again: after a page reload, after the window was minimised, or after the app
 restarted (a job left running is re-queued, and files that already have a result are skipped).
 
@@ -97,6 +97,7 @@ def stage(s: Session, uploads: list[tuple[str, bytes]], repair: bool = False,
     """Store the uploaded files for a new batch, pair them, and queue the import job."""
     from .. import jobs
     from ..inbox import looks_like_rxf
+    from .documents import companions
 
     current = active(s)
     if current is not None:
@@ -110,19 +111,15 @@ def stage(s: Session, uploads: list[tuple[str, bytes]], repair: bool = False,
         p = d / _unique(name, taken)
         p.write_bytes(data)
         paths.append(p)
-    pdfs = {p.stem.lower(): p for p in paths if p.suffix.lower() == ".pdf"}
-    files, skipped, used_pdfs = [], [], set()
-    for p in paths:
-        if p.suffix.lower() == ".pdf":
-            continue
-        if p.suffix.lower() in RXF_SUFFIXES or looks_like_rxf(p):
-            pdf = pdfs.get(p.stem.lower())
-            if pdf is not None:
-                used_pdfs.add(pdf.name)
-            files.append({"name": p.name, "pdf": pdf.name if pdf is not None else None})
-        else:
-            skipped.append(p.name)
-    skipped += [p.name for p in pdfs.values() if p.name not in used_pdfs]
+    exports = [p for p in paths if p.suffix.lower() != ".pdf" and (p.suffix.lower() in RXF_SUFFIXES or looks_like_rxf(p))]
+    others = [p.name for p in paths if p not in exports]
+    files: list[dict[str, Any]] = []
+    for p in exports:
+        with_it = companions(p.name, others)
+        pdf = next((n for n, (role, _) in with_it.items() if role == "main"), None)
+        files.append({"name": p.name, "pdf": pdf, "with": [[n, *at] for n, at in with_it.items() if n != pdf]})
+    used = {n for f in files for n in (f["pdf"], *(w[0] for w in f["with"]))}
+    skipped = [n for n in others if n not in used]
     if not files:
         shutil.rmtree(d, ignore_errors=True)
         raise NothingToImport()
@@ -174,10 +171,12 @@ def _cancel_requested(s: Session, batch: str) -> bool:
 def _run_batch(s: Session, batch: str, prog: dict[str, Any], only: list[str] | None, repair: bool) -> dict[str, Any]:
     from ..pipeline.ingest import ingest_text
     from ..rxf.loader import RxfEncodingError, decode_rxf
+    from .documents import attach_beside
 
     names = only or [f["name"] for f in prog["files"] if f["name"] not in prog["results"]]
     infer = prog.get("infer")
     pdf_of = {f["name"]: f.get("pdf") for f in prog["files"]}
+    with_of = {f["name"]: [w for w in f.get("with", []) if (_dir(batch) / w[0]).exists()] for f in prog["files"]}
     prog.update(status="running", total=len(names) if only else prog["total"],
                 done=0 if only else len(prog["results"]), current=None, error=None)
     _save(s, prog)
@@ -198,13 +197,16 @@ def _run_batch(s: Session, batch: str, prog: dict[str, Any], only: list[str] | N
             pdf = (d / pdf_of[name]).read_bytes() if pdf_of.get(name) and (d / pdf_of[name]).exists() else None
             res = ingest_text(s, text, name, pdf, repair=repair, infer=infer)
             if res.ok:
+                attached = attach_beside(s, res.work_id, [(n, (d / n).read_bytes(), role, doc) for n, role, doc in with_of[name]]) \
+                    if res.work_id and with_of[name] else []
                 s.commit()
                 out.update(ok=True, work_key=res.work_key, work_id=res.work_id, duplicate=res.duplicate,
                            repairs=res.repairs, related=res.related[:5], existing_exports=res.existing_exports,
-                           replaced=res.replaced, **_offer(s, res))
+                           replaced=res.replaced, **({"attached": attached} if attached else {}), **_offer(s, res))
                 (d / name).unlink(missing_ok=True)  # kept in raw/ now; only failures stay staged
-                if pdf_of.get(name):
-                    (d / pdf_of[name]).unlink(missing_ok=True)
+                for n in (pdf_of.get(name), *(w[0] for w in with_of[name])):
+                    if n:
+                        (d / n).unlink(missing_ok=True)
             else:
                 s.rollback()
                 out.update(ok=False, report=res.report, repairable=res.repairable)

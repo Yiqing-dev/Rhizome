@@ -6,7 +6,7 @@
 import sys
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules, copy_metadata
 
 ROOT = Path(SPECPATH).resolve().parent  # noqa: F821  (SPECPATH is provided by PyInstaller)
 
@@ -20,10 +20,13 @@ datas += collect_data_files("babel", includes=["global.dat", "locale-data/root.d
                                                "py.typed"])
 datas += collect_data_files("jsonschema_specifications")   # JSON Schema meta-schemas
 datas += collect_data_files("fsrs")
+# the PDF reader: PDFium's library with its version file, and the licence texts of what is built into it
+datas += collect_data_files("pypdfium2_raw") + collect_data_files("pypdfium2") + copy_metadata("pypdfium2")
+binaries = collect_dynamic_libs("pypdfium2_raw")
 
 hidden = []
 for pkg in ("rhizome", "uvicorn", "mcp", "alembic", "watchdog", "sqlalchemy.dialects.sqlite", "pydantic_settings",
-            "truststore"):
+            "truststore", "pypdfium2", "pypdfium2_raw"):
     hidden += collect_submodules(pkg)
 # the optional API backend and the credential store (pip install ./backend[api]) ship when installed
 from importlib.util import find_spec
@@ -43,6 +46,7 @@ a = Analysis(
     [str(ROOT / "desktop" / "rhz_entry.py")],
     pathex=[str(ROOT / "backend")],
     datas=datas,
+    binaries=binaries,
     hiddenimports=hidden,
     excludes=excludes,
     noarchive=False,

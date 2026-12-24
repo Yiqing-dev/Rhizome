@@ -36,6 +36,11 @@ if a.pip:
     data = json.loads(Path(a.pip).read_text("utf-8"))
     section("Python packages (backend)", [(d["Name"], d["Version"], d["License"], d.get("URL") or "") for d in data
                                           if d["Name"].lower() not in ("rhizome", "pyinstaller", "pyinstaller-hooks-contrib")])
+    if any(d["Name"].lower() == "pypdfium2" for d in data):
+        lines += ["pypdfium2 contains PDFium and the libraries built into it (Portions of this software are copyright",
+                  "The FreeType Project, www.freetype.org; this software is based in part on the work of the Independent",
+                  "JPEG Group; and others). Their licence texts are installed with the app, in",
+                  "server/_internal/pypdfium2-<version>.dist-info/licenses.", ""]
 if a.npm:
     data = json.loads(Path(a.npm).read_text("utf-8"))
     rows = []

@@ -10,11 +10,17 @@ msgstr "Jobs of the kind {kind} are started from their own page or command."
 msgid "cli.against"
 msgstr "argues against it"
 
+msgid "cli.attached"
+msgstr "  with it: {file} ({doc})"
+
 msgid "cli.index_partial"
 msgstr "The index is not complete yet, so something may be missing: the app finishes it in the background, or run rhz reindex."
 
 msgid "cli.logic_jump"
 msgstr "logic jump"
+
+msgid "cli.not_attached"
+msgstr "  not kept: {file} ({why})"
 
 msgid "cli.not_synced"
 msgstr "This snapshot has no reports or full texts: they stay on the computer that holds the library. Search them there."

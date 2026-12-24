@@ -126,8 +126,9 @@ class Record:
 
 
 def embed_input(locator: dict[str, Any], body: str) -> str:
-    """What the embedder reads: a passage together with the headings it stands under."""
-    heads = [h for h in (locator or {}).get("heading") or [] if h and not body.startswith(h)]
+    """What the embedder reads: a passage together with the headings it stands under, and a table's caption."""
+    at = locator or {}
+    heads = [h for h in (*(at.get("heading") or []), at.get("caption")) if h and not body.startswith(h)]
     return " › ".join(heads) + "\n" + body if heads else body
 
 

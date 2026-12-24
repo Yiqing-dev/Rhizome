@@ -100,6 +100,16 @@ jobs:
           # the optional models' runtime loads from the bundle (their files are downloaded on demand)
           $models = & $rhz --json models list | ConvertFrom-Json
           if (-not $models.runtime.ok) { Write-Error "ONNX Runtime does not load: $($models.runtime.error)"; exit 1 }
+          # files named after an export are read on this computer: the PDF, and a supplement with its row numbers
+          python -c "import sys; sys.path.insert(0, 'backend/tests'); import pdf_files, pathlib; pathlib.Path(sys.argv[1]).write_bytes(pdf_files.paper())" (Join-Path $ex "全文 论文.pdf"); if ($LASTEXITCODE) { exit 1 }
+          Copy-Item rxf-spec\examples\deep-grn-atlas.yaml (Join-Path $ex "全文 论文.yaml")
+          [IO.File]::WriteAllText((Join-Path $ex "全文 论文.si1.csv"), "gene,note`nPOTOROO1,only here`n")
+          & $rhz ingest (Join-Path $ex "全文 论文.yaml"); if ($LASTEXITCODE) { exit 1 }
+          & $rhz reindex; if ($LASTEXITCODE) { exit 1 }
+          foreach ($word in "numbatine", "echidnal", "quokkaside", "POTOROO1") {
+            $hits = & $rhz --json search $word --scope source | ConvertFrom-Json
+            if (-not ($hits | Where-Object { $_.snippet -match $word })) { Write-Error "the text of the attached files is not searchable: $word"; exit 1 }
+          }
           # RXF with file-local ids; the export-drift fixture must fail; known drift imports only with --repair
           Copy-Item rxf-spec\examples\deep-with-ids.yaml (Join-Path $ex "带 id 导出.txt")
           & $rhz ingest (Join-Path $ex "带 id 导出.txt"); if ($LASTEXITCODE) { exit 1 }

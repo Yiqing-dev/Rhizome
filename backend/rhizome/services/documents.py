@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 import re
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 from .. import rawstore
 from ..db.models import KV, ChunkEmbedding, DocumentChunk, DocumentLink, Entity, Extraction, RawObject, utcnow
 from ..db.session import has_fts
-from ..pipeline import chunking
+from ..pipeline import chunking, pdf
 from ..pipeline import evidence_index as ix
 from ..pipeline.graph import Graph, index_model
 
@@ -146,6 +146,47 @@ def attach_files(s: Session, work: Entity, files: list[tuple[str, bytes]], role:
     return out
 
 
+def companions(export: str, names: Iterable[str]) -> dict[str, tuple[str, str | None]]:
+    """Files that were put beside an export to go with it, by their names: ``lin.pdf`` is the paper of
+    ``lin.yaml``, ``lin.md`` its report, ``lin.si1.pdf`` or ``lin.tableS2.csv`` a supplement of that name,
+    ``lin.open.md`` an independent reading. {name: (role, doc)}. A name that only looks alike (``lin_S1.pdf``)
+    is not taken for one: nothing is guessed."""
+    stem = Path(export).stem.lower()
+    out: dict[str, tuple[str, str | None]] = {}
+    for name in names:
+        p = Path(name)
+        own, suffix = p.stem, p.suffix.lower()
+        if name == export or suffix not in (".pdf", ".md", ".markdown", ".txt", ".csv", ".tsv"):
+            continue
+        if own.lower() == stem:
+            if role := {".pdf": "main", ".md": "report", ".markdown": "report", ".csv": "supplement", ".tsv": "supplement"}.get(suffix):
+                out[name] = (role, None)
+        elif own.lower().startswith(stem + ".") and _DOC_RE.match(tag := own[len(stem) + 1:]):
+            role = {"report": "report", "review": "report", "open": "open_notes", "notes": "open_notes"}.get(tag.lower(), "supplement")
+            if role == "supplement" or suffix in (".md", ".markdown", ".txt"):
+                out[name] = (role, tag if role == "supplement" else None)
+    return out
+
+
+def attach_beside(s: Session, work_id: int, files: list[tuple[str, bytes, str, str | None]]) -> list[dict[str, Any]]:
+    """The files that came with an export: (name, bytes, role, doc). Each on its own: one that cannot be
+    kept is reported with its reason and the others go on."""
+    from .. import jobs
+
+    out: list[dict[str, Any]] = []
+    work = s.get(Entity, work_id)
+    for name, data, role, doc in files if work is not None else []:
+        try:
+            with s.begin_nested():
+                link = attach(s, work, data, role=role, name=name, doc=doc)
+            out.append({"name": name, "role": role, "doc": link.doc, "ok": True})
+        except DocumentError as e:
+            out.append({"name": name, "role": role, "doc": doc, "ok": False, "code": e.code})
+    if any(x["ok"] for x in out):
+        jobs.enqueue(s, "index_documents", {})
+    return out
+
+
 def _free_name(role: str, taken: dict[str, str]) -> str:
     stem = {"supplement": "si", "open_notes": "notes"}.get(role, role)
     if stem not in taken and role != "supplement":
@@ -172,21 +213,34 @@ def detach(s: Session, link: DocumentLink) -> None:
 
 # ---- reading and indexing ------------------------------------------------------------------------
 
-def parse(data: bytes, kind: str) -> tuple[chunking.Parsed, str]:
-    """(passages or the reason there are none, parser version)."""
-    if kind in ("report", "text"):
+def parse(data: bytes, kind: str) -> chunking.Parsed:
+    """The passages of a file, or why there are none. What goes beyond ``MAX_PASSAGES`` is left out, and
+    ``detail.left_out`` says so."""
+    if kind == "pdf":
+        parsed = pdf.parse(data)
+    elif kind in ("report", "text", "csv", "tsv"):
         text = _decode(data)
         if text is None or len(data) > MAX_TEXT_BYTES:
-            return chunking.Parsed("unsupported", detail={"reason": "not_text" if text is None else "too_large"}), chunking.TEXT_PARSER
-        return chunking.markdown(text, headings=kind == "report"), chunking.TEXT_PARSER
-    return chunking.Parsed("unsupported", detail={"reason": "format"}), chunking.TEXT_PARSER
-
-
-READABLE = ("report", "text")
+            return chunking.Parsed("unsupported", detail={"reason": "not_text" if text is None else "too_large"})
+        parsed = chunking.delimited(text, kind == "tsv") if kind in ("csv", "tsv") else chunking.markdown(text, headings=kind == "report")
+    else:
+        return chunking.Parsed("unsupported", detail={"reason": "format"})
+    if len(parsed.passages) > chunking.MAX_PASSAGES:
+        parsed.passages = parsed.passages[:chunking.MAX_PASSAGES]
+        parsed.detail["left_out"] = True
+    return parsed
 
 
 def parser_for(kind: str) -> str:
-    return chunking.TEXT_PARSER
+    return {"pdf": pdf.PDF_PARSER, "csv": chunking.TABLE_PARSER, "tsv": chunking.TABLE_PARSER}.get(kind, chunking.TEXT_PARSER)
+
+
+READ = ("ready", "unsupported", "needs_ocr", "encrypted", "damaged")  # what a newer parser may read differently
+MAX_ATTEMPTS = 2
+
+
+class Stopped(Exception):
+    """It is time to end, in the middle of a file; the vectors made so far are kept."""
 
 
 def _records(link: DocumentLink, parsed: chunking.Parsed, parser: str) -> list[ix.Record]:
@@ -198,10 +252,12 @@ def _records(link: DocumentLink, parsed: chunking.Parsed, parser: str) -> list[i
         meta={"role": link.role, "name": link.name}, parser_version=parser) for i, p in enumerate(parsed.passages)]
 
 
-def index_link(s: Session, link: DocumentLink, commit: bool = False, force: bool = False) -> str:
+def index_link(s: Session, link: DocumentLink, commit: bool = False, force: bool = False,
+               stopped: Callable[[], bool] | None = None, counts: dict[str, int] | None = None) -> str:
     """Take the text of one file into the index. The old passages stay until the new ones are complete:
     they are swapped in one transaction. ``commit`` (background jobs): vectors are kept batch by batch,
-    so a stopped run goes on where it was, and the write lock is held only for the swap."""
+    so a stopped run goes on where it was, and the write lock is held only for the swap. A file that
+    brings the program down while it is read is not tried a third time."""
     obj = s.get(RawObject, link.raw_sha)
     kind = obj.kind if obj is not None else "bin"
     data = rawstore.read(link.raw_sha, kind)
@@ -209,16 +265,30 @@ def index_link(s: Session, link: DocumentLink, commit: bool = False, force: bool
         link.status, link.detail = "missing", {"reason": "file_missing"}
         s.flush()
         return link.status
+    parser = parser_for(kind)
+    tried = int((link.detail or {}).get("tried", 0)) if link.status == "pending" else 0
+    if commit:
+        link.detail = {"tried": tried + 1}
+        s.commit()
     try:
-        parsed, parser = parse(data, kind)
+        parsed = parse(data, kind) if tried < MAX_ATTEMPTS else chunking.Parsed("error", detail={"reason": "crashed"})
     except Exception as e:  # noqa: BLE001 - one broken file must not stop the others
-        log.warning("could not read %s: %s", link.name, e)
-        parsed, parser = chunking.Parsed("error", detail={"reason": "unreadable", "error": f"{type(e).__name__}"}), parser_for(kind)
+        log.warning("could not read %s: %s", link.name, type(e).__name__)
+        parsed = chunking.Parsed("error", detail={"reason": "unreadable", "error": type(e).__name__})
     del data
     records = _records(link, parsed, parser)
     if commit and records:
+        link.detail = {}  # it could be read
         s.commit()
-        ix.embed_rows(s, records, commit=lambda _n: s.commit())  # type: ignore[arg-type]
+
+        def after_batch(done: int) -> None:
+            s.commit()
+            if counts is not None:
+                counts[link.link_key] = done
+            if stopped is not None and done < len(records) and stopped():
+                raise Stopped()
+
+        ix.embed_rows(s, records, commit=after_batch)  # type: ignore[arg-type]
     old = ix._rows(s, DocumentChunk.link_key == link.link_key)
     changed = ix.store(s, records, old)
     link.status, link.parser_version = parsed.status, parser
@@ -291,7 +361,7 @@ def pending(s: Session) -> list[int]:
                                                DocumentLink.role.notin_(BOUND_TO_EXPORT) | DocumentLink.extraction_id.is_(None)
                                                | DocumentLink.extraction_id.in_(current))
                                         .order_by(DocumentLink.id)).all():
-        if st == "pending" or (st in ("ready", "unsupported") and parser != parser_for(kinds.get(sha, "bin"))):
+        if st == "pending" or (st in READ and parser != parser_for(kinds.get(sha, "bin"))):
             out.append(i)
     return out
 
@@ -344,7 +414,7 @@ def index_all(s: Session, progress: Callable[[str, int, int], None] | None = Non
     if scope == "all":
         q = select(DocumentLink).where(DocumentLink.active)
         for link in s.execute(q.where(DocumentLink.work_key == work_key) if work_key else q).scalars():
-            link.status = "pending"
+            link.status, link.detail = "pending", {}
         if work_key is None:
             ix.set_state(s, {"version": ix.RECORDS_VERSION, "cursor": 0, "complete": False})
             if has_fts(s, "chunk_fts"):
@@ -357,7 +427,8 @@ def index_all(s: Session, progress: Callable[[str, int, int], None] | None = Non
             ix.refresh_work(g, work)
     out["links"] = backfill_links(s)
     s.commit()
-    out["files"] = _index_files(s, pending(s), stopped, tell)
+    made: dict[str, int] = {}
+    out["files"] = _index_files(s, pending(s), stopped, tell, made)
     ids = list(s.execute(_without_vector(s).order_by(DocumentChunk.id)).scalars()) if index_model(s) in (
         None, get_embedder().name) else []
     done = 0
@@ -370,24 +441,28 @@ def index_all(s: Session, progress: Callable[[str, int, int], None] | None = Non
         tell("vectors", done, len(ids))
     if done:
         ix.bump(s)
-    out["vectors"] = done
-    ix.remove_inactive(Graph(s))
+    out["vectors"] = done + sum(made.values())
+    if not ended:  # it would also drop the vectors of a file that is not finished
+        ix.remove_inactive(Graph(s))
     s.commit()
     return {"status": ended[0] if ended else "done", **out}
 
 
-def _index_files(s: Session, todo: list[int], stopped: Callable[[], bool], tell: Callable[[str, int, int], None]) -> dict[str, int]:
+def _index_files(s: Session, todo: list[int], stopped: Callable[[], bool], tell: Callable[[str, int, int], None],
+                 made: dict[str, int] | None = None) -> dict[str, int]:
     files: dict[str, int] = {}
     for n, i in enumerate(todo):
-        if stopped():
+        if n and stopped():  # the first one is begun in any case, so that every run gets further
             break
         tell("files", n, len(todo))
         link = s.get(DocumentLink, i)
         if link is None:
             continue
         try:
-            st = index_link(s, link, commit=True)
+            st = index_link(s, link, commit=True, stopped=stopped, counts=made)
             s.commit()
+        except Stopped:
+            break
         except Exception as e:  # noqa: BLE001 - one file must not stop the others
             log.exception("indexing document %s failed", i)
             s.rollback()

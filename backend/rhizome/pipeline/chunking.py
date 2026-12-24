@@ -10,7 +10,9 @@ tokenizer is installed with the built-in models, and the passages must not chang
 from __future__ import annotations
 
 import bisect
+import csv
 import re
+import statistics
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -19,6 +21,8 @@ OVERLAP = 40
 SMALL = 150  # a section this short goes on into the next sub-section
 SIZES = f"{TARGET}-{OVERLAP}"
 TEXT_PARSER = f"text-1/{SIZES}"
+TABLE_PARSER = f"table-1/{SIZES}"
+MAX_PASSAGES = 4000  # of one file: about 1.6 million tokens of text, or the first rows of a big matrix
 
 _CJK = re.compile(r"[\u3000-\u303f\u3400-\u9fff\uf900-\ufaff\uff00-\uffef]")
 _HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$")
@@ -98,7 +102,7 @@ def cut(src: str, a: int = 0, b: int | None = None) -> list[tuple[int, int]]:
         out.append((start, end))
         # go back to the first sentence that starts within the overlap
         back = [c for c in ([s for s, _ in spans[:i]] + [start + m.end() for m in _SENTENCE.finditer(src[start:end])])
-                if start < c < end and tokens(src[c:end]) <= OVERLAP]
+                if start < c < end and not src[c].isspace() and tokens(src[c:end]) <= OVERLAP]
         start = min(back) if back and tokens(src[min(back):y]) <= TARGET else x
     return out
 
@@ -199,3 +203,106 @@ def markdown(src: str, headings: bool = True) -> Parsed:
     if not out:
         return Parsed("error", detail={"reason": "empty"})
     return Parsed("ready", out, {"lines": len(starts) - (1 if src.endswith("\n") else 0)})
+
+
+# ---- tables: CSV, TSV --------------------------------------------------------------------------------
+
+def _delimiter(lines: list[str], usual: str) -> str:
+    """The sign that divides the first lines into the most even rows; ``usual`` for the file's type if equal."""
+    def score(d: str) -> tuple[bool, float, bool]:
+        widths = [len(r) for r in csv.reader(lines, delimiter=d) if r]
+        wide = [w for w in widths if w > 1]
+        return bool(wide), (max(wide.count(w) for w in set(wide)) / len(widths)) if wide else 0.0, d == usual
+
+    return max((usual, *(d for d in ",;\t|" if d != usual)), key=score)
+
+
+def delimited(src: str, tab: bool = False) -> Parsed:
+    """Rows in groups under the line with the column names. Rows are counted as a spreadsheet does: from
+    1, with the header and empty rows, a cell with line breaks in it being one row. Lines above the
+    header (a title) go with every group as its heading. A table wider than a passage is read in
+    groups of columns, each with the first column again."""
+    src = src.replace("\r\n", "\n").replace("\r", "\n").replace("\x00", "")
+    lines = src.split("\n")
+    while lines and not lines[-1].strip():
+        lines.pop()
+    if not lines:
+        return Parsed("error", detail={"reason": "empty"})
+    sep = _delimiter(lines[:50], "\t" if tab else ",")
+    csv.field_size_limit(10_000_000)
+    rows: list[tuple[int, list[str], str]] = []  # (number, cells, as written)
+    reader = csv.reader((ln + "\n" for ln in lines), delimiter=sep)
+    try:
+        at = 0
+        for n, cells in enumerate(reader, 1):
+            if any(c.strip() for c in cells):
+                rows.append((n, cells, "\n".join(lines[at:reader.line_num])))
+            at = reader.line_num
+    except csv.Error:
+        return Parsed("error", detail={"reason": "not_a_table"})
+    # the header: the first row that is as full as those after it
+    filled = [sum(1 for c in cells if c.strip()) for _, cells, _ in rows[:30]]
+    usual = statistics.median(filled[1:]) if len(filled) > 1 else filled[0]
+    h = next((i for i, f in enumerate(filled[:10]) if f >= max(2, 0.6 * usual)), 0) if usual >= 2 else 0
+    title = " ".join(c.strip() for _, cells, _ in rows[:h] for c in cells if c.strip())
+    base: dict[str, Any] = {"table": True, **({"heading": [title[:200]]} if title else {})}
+    header, body = rows[h], rows[h + 1:]
+    detail = {"rows": rows[-1][0], "columns": max(len(c) for _, c, _ in rows)}
+    if not body:
+        n, _, text = header
+        return Parsed("ready", [Passage(text[x:y], {**base, "rows": [n, n]}) for x, y in cut(text)], detail)
+    sample = [c for _, c, _ in body[:50]]
+    wide = [tokens(name) + 0.3 for name in header[1]]
+    typical = [statistics.median([tokens(r[k]) if k < len(r) else 0.0 for r in sample]) + 0.3 for k in range(len(wide))]
+    out: list[Passage] = []
+    if sum(wide) + sum(typical) <= 0.75 * TARGET:
+        out = _groups(header[2], [(n, text) for n, _, text in body], base)
+    else:
+        for cols in _column_groups(wide, typical):
+            pick = [0, *cols] if cols[0] else cols
+
+            def line(cells: list[str], pick: list[int] = pick) -> str:
+                return sep.join(cells[k].replace("\n", " ") if k < len(cells) else "" for k in pick)
+
+            out += _groups(line(header[1]), [(n, line(c)) for n, c, _ in body], {**base, "columns": [cols[0] + 1, cols[-1] + 1]})
+            if len(out) > MAX_PASSAGES:
+                break
+    return Parsed("ready", out, detail)
+
+
+def _column_groups(names: list[float], cells: list[float]) -> list[list[int]]:
+    out: list[list[int]] = [[]]
+    used = 0.0
+    for k, (a, b) in enumerate(zip(names, cells)):
+        if out[-1] and used + a + b > TARGET / 2:
+            out.append([])
+            used = names[0] + cells[0]
+        out[-1].append(k)
+        used += a + b
+    return out
+
+
+def _groups(header: str, rows: list[tuple[int, str]], base: dict[str, Any]) -> list[Passage]:
+    out: list[Passage] = []
+    group: list[tuple[int, str]] = []
+    size = used = tokens(header) + 0.3
+
+    def flush() -> None:
+        if group:
+            out.append(Passage("\n".join([header, *(t for _, t in group)]), {**base, "rows": [group[0][0], group[-1][0]]}))
+            group.clear()
+
+    for n, text in rows:
+        cost = tokens(text) + 0.3
+        if group and used + cost > TARGET:
+            flush()
+            used = size
+        if size + cost > TARGET:  # one long row: a text in a cell
+            out += [Passage(text[x:y], {**base, "rows": [n, n]}) for x, y in cut(text)]
+            continue
+        group.append((n, text))
+        used += cost
+        if len(out) > MAX_PASSAGES:
+            break
+    flush()
+    return out

@@ -276,7 +276,7 @@ def search(s: Session, q: str, f: Filters | None = None, limit: int = 20, offset
         rows.update(ev.rows_of(s, [i for t, i in head if t == "p" and i not in rows]))
         least = get_settings().thresholds.recall_min
         head = [u for u in head if u[0] == "e" or relevance.get(u, 0.0) >= least or any(t in rows[u[1]].text.lower() for t in terms)]
-        head, folded = _fold(s, head, passages)
+        head, folded = _fold(head, rows, terms)
     else:
         folded = {}
     page = head[offset:offset + limit]
@@ -354,24 +354,31 @@ def _matching(s: Session, evidence: dict[int, list[Any]], rows: dict[int, Any], 
     return out
 
 
-def _fold(s: Session, head: list[tuple[str, int]], passages: dict[int, Any]) -> tuple[list[tuple[str, int]], dict[int, list[str]]]:
-    """Neighbouring passages of one document stand for one place: the best stays, the others are named."""
-    from ..db.models import DocumentChunk
+def _fold(head: list[tuple[str, int]], rows: dict[int, Any], terms: list[str]) -> tuple[list[tuple[str, int]], dict[int, list[str]]]:
+    """Neighbouring passages of one document stand for one place: the best stays, the others are named.
+    So do the parts of a table whose words were found only in its header, which stands in each of them."""
 
-    ids = [i for t, i in head if t == "p"]
-    at = {r.id: (r.link_key, r.seq, r.chunk_key) for r in s.execute(
-        select(DocumentChunk.id, DocumentChunk.link_key, DocumentChunk.seq, DocumentChunk.chunk_key).where(DocumentChunk.id.in_(ids))).all()}
-    kept: dict[tuple[str | None, int], int] = {}
+    def header_only(row: Any) -> str | None:
+        top, _, rest = row.text.partition("\n")
+        if not (row.locator_json or {}).get("table") or not rest or any(t in rest.lower() for t in terms):
+            return None
+        return top if any(t in top.lower() for t in terms) else None
+
+    kept: dict[tuple[str | None, int | str], int] = {}
     folded: dict[int, list[str]] = {}
     out = []
     for u in head:
         if u[0] == "p":
-            link, seq, key = at[u[1]]
-            near = next((kept[link, n] for n in (seq - 1, seq + 1) if (link, n) in kept), None)
+            row = rows[u[1]]
+            top = header_only(row)
+            places: list[int | str] = [row.seq - 1, row.seq + 1, *([top] if top else [])]
+            near = next((kept[row.link_key, n] for n in places if (row.link_key, n) in kept), None)
             if near is not None:
-                folded.setdefault(near, []).append(key)
+                folded.setdefault(near, []).append(row.chunk_key)
                 continue
-            kept[link, seq] = u[1]
+            kept[row.link_key, row.seq] = u[1]
+            if top:
+                kept[row.link_key, top] = u[1]
         out.append(u)
     return out, folded
 

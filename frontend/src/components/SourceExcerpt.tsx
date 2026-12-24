@@ -19,6 +19,7 @@ export function where(l: Locator | null | undefined, t: T): string {
     l.label ?? null,
     l.pages ? t(l.pages[0] === l.pages[1] ? "source.page" : "source.pages", { p: span(l.pages) }) : null,
     l.rows ? t(l.rows[0] === l.rows[1] ? "source.row" : "source.rows", { n: span(l.rows) }) : null,
+    l.columns ? t("source.columns", { n: span(l.columns) }) : null,
     l.lines && !l.rows ? t(l.lines[0] === l.lines[1] ? "source.line" : "source.lines", { n: span(l.lines) }) : null,
   ].filter(Boolean).join(" · ");
 }

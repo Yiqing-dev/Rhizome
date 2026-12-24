@@ -484,15 +484,16 @@ def create_app(settings: Settings | None = None, read_only: bool = False, start_
 
     @app.get("/inbox/failed", dependencies=A)
     def inbox_failed() -> dict[str, Any]:
+        from ..inbox import looks_like_rxf
         from ..pipeline.ingest import read_inbox_file
         from ..rxf.loader import load_rxf
 
         err = get_settings().inbox / "error"
         files = []
         for p in sorted(err.iterdir(), key=lambda q: q.stat().st_mtime, reverse=True) if err.is_dir() else []:
-            if not p.is_file() or p.name.endswith(".error.txt") or p.suffix.lower() == ".pdf":
-                continue
             rep = p.with_name(p.name + ".error.txt")
+            if not p.is_file() or p.name.endswith(".error.txt") or p.suffix.lower() == ".pdf" or not (rep.exists() or looks_like_rxf(p)):
+                continue  # what came with an export goes with it
             try:
                 repairable = load_rxf(read_inbox_file(p)[0]).repairable
             except (OSError, UnicodeDecodeError):

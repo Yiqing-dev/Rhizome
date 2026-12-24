@@ -10,11 +10,17 @@ msgstr "{kind} 类任务只能从它自己的页面或命令启动。"
 msgid "cli.against"
 msgstr "反对该命题"
 
+msgid "cli.attached"
+msgstr "  一并存入：{file}（{doc}）"
+
 msgid "cli.index_partial"
 msgstr "索引尚未完成，结果可能不全：应用会在后台补完，也可以运行 rhz reindex。"
 
 msgid "cli.logic_jump"
 msgstr "逻辑跳跃"
+
+msgid "cli.not_attached"
+msgstr "  未存入：{file}（{why}）"
 
 msgid "cli.not_synced"
 msgstr "这份快照不含报告和全文：它们只留在存放文献库的电脑上，请在那台电脑上搜索。"

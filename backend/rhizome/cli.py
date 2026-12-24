@@ -244,6 +244,8 @@ def _print_ingest(name: str, r: dict[str, Any]) -> None:
         if r.get("report"):
             typer.echo(r["report"])
         return
+    for x in r.get("attached") or ():
+        typer.echo(_("cli.attached", file=x["name"], doc=x["doc"] or x["role"]) if x["ok"] else _("cli.not_attached", file=x["name"], why=x["code"]))
     if r.get("duplicate"):
         typer.echo(_("cli.duplicate", file=name))
         return
@@ -270,7 +272,8 @@ def ingest(files: list[Path], move: bool = typer.Option(False, help="Move files 
            replace: bool = typer.Option(False, help="This export supersedes the paper's earlier ones"),
            infer: Optional[bool] = typer.Option(None, "--infer/--no-infer",
                                                 help="Ask the model (API / local) during the import; default: the infer_on_import setting")) -> None:
-    """Ingest RXF files (a same-named .pdf is attached automatically)."""
+    """Ingest RXF files. Files beside them go with them by name: x.yaml takes x.pdf (the paper), x.md (its
+    report) and x.si1.pdf, x.tableS2.csv ... (supplements)."""
     if infer is not None:
         from .inference.cache import INFER_ENABLED
 
@@ -283,7 +286,7 @@ def ingest(files: list[Path], move: bool = typer.Option(False, help="Move files 
         for f in files:
             _print_ingest(f.name, ingest_file(f, repair=repair, replace=replace, infer=infer).to_dict())
         return
-    from .pipeline.ingest import read_inbox_file
+    from .pipeline.ingest import beside, read_inbox_file
     from .rxf.loader import RxfEncodingError
 
     c = _client()
@@ -297,6 +300,10 @@ def ingest(files: list[Path], move: bool = typer.Option(False, help="Move files 
             typer.secho(r["report"], fg="red", err=True)
             continue
         r = c.ingest(text, f.name, pdf, repair=repair, replace=replace)
+        for p, (role, doc) in beside(f).items() if r.get("ok") and r.get("work_id") else ():
+            a = c.attach(r["work_id"], [(p.name, p.read_bytes())], role, doc)
+            r.setdefault("attached", []).append({"name": p.name, "role": role, "doc": doc, "ok": "error" not in a,
+                                                 **({"code": (a["error"] or {}).get("code")} if "error" in a else {})})
         results.append(r)
         if not _state["json"]:
             _print_ingest(f.name, r)

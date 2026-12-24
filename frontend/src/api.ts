@@ -98,8 +98,8 @@ export type AttachRole = "main" | "report" | "open_notes" | "supplement";
 export type SourceKind = "claim_statement" | "asset_context" | "issue" | "card" | "question" | "report" | "source" | "supplement";
 /** Where in a file: 1-based pages, lines and table rows; `label` is a figure or table number the text itself gives. */
 export interface Locator {
-  doc?: string; heading?: string[]; label?: string; pages?: [number, number]; lines?: [number, number]; rows?: [number, number];
-  table?: boolean; evidence?: string | null;
+  doc?: string; heading?: string[]; label?: string; pages?: [number, number]; lines?: [number, number]; rows?: [number, number]; columns?: [number, number];
+  table?: boolean; caption?: string; evidence?: string | null;
 }
 /** Something a paper or one of its files says, in the stored words. */
 export interface Evidence {
@@ -133,7 +133,7 @@ export interface Excerpt extends Omit<Evidence, "snippet"> {
 export type DocumentStatus = "pending" | "ready" | "needs_ocr" | "unsupported" | "encrypted" | "damaged" | "missing" | "error" | "not_synced";
 export interface DocumentView {
   link_key: string; role: DocumentRole; doc: string; name: string; mime: string | null; sha256: string; status: DocumentStatus;
-  detail: { reason?: string; passages?: number; pages?: number; unread_pages?: number[]; lines?: number }; extraction_id: number | null; created_at: string;
+  detail: { reason?: string; passages?: number; pages?: number; unread_pages?: number[]; lines?: number; rows?: number; columns?: number; left_out?: boolean }; extraction_id: number | null; created_at: string;
   isolation?: "unverified";  // added by hand: nobody can say what the chat it comes from knew
 }
 /** What the library holds against a claim: an opposing claim, or (id null) papers without one. */
@@ -232,12 +232,13 @@ export interface OrganiseRun { summary?: string; queued?: number; by_what?: Reco
 export interface ImportResult {
   name: string; ok?: boolean; work_key?: string; work_id?: number; duplicate?: boolean; repairs?: string[];
   related?: { work_id: number; title: string; via: { dimension: string }[] }[]; report?: string | null; repairable?: string[];
+  attached?: { name: string; role: DocumentRole; doc: string | null; ok: boolean; code?: string }[];  // reports and supplements that came with it
   rxf_sha?: string; without_cards?: boolean;  // it brought no review cards: they can be asked for
   existing_exports?: number[]; replaced?: number[];  // the paper was in the library before: its earlier exports (kept / retracted)
 }
 export interface ImportProgress {
   batch: string; status: "queued" | "running" | "done" | "interrupted" | "cancelled"; total: number; done: number;
-  current: string | null; files: { name: string; pdf: string | null }[]; skipped: string[];
+  current: string | null; files: { name: string; pdf: string | null; with?: [string, DocumentRole, string | null][] }[]; skipped: string[];
   results: Record<string, ImportResult>; error?: string | null; cancel?: boolean; remaining?: number; infer?: boolean;
 }
 export interface AgentVerdict { action?: string; confidence?: number; reason?: string; error?: string; model?: string }

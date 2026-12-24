@@ -237,3 +237,58 @@ def test_a_second_export_of_a_paper_is_reported_and_can_replace_the_first(api, s
     session.rollback()
     current = [e.id for e in session.query(Extraction).filter(Extraction.work_key == res["work_key"], Extraction.kind == "rxf", Extraction.is_current)]
     assert old not in current and len(current) == 1
+
+
+def test_files_named_after_an_export_come_with_it(api, settings, session):
+    """The PDF, a report and supplements next to an RXF go to its paper; one that cannot be kept is named."""
+    import pdf_files
+    from rhizome.services.search import Filters, search
+
+    r = _upload(api, [("lin 论文.yaml", example("deep-grn-atlas.yaml").encode()), ("lin 论文.pdf", pdf_files.paper()),
+                      ("lin 论文.si1.tsv", b"gene\tnote\nPOTOROO1\tthe only one\n"), ("lin 论文.md", b"# Report\n\nA wombatish remark."),
+                      ("lin 论文.si2.txt", b""), ("si3.csv", b"a,b\n1,2\n")])
+    prog = r.json()
+    assert prog["skipped"] == ["si3.csv"] and prog["total"] == 1  # nothing says which paper it belongs to
+    _run_all()
+    act = api.get("/import/active").json()["active"]
+    res = act["results"]["lin 论文.yaml"]
+    assert {a["name"]: (a["role"], a["doc"], a["ok"], a.get("code")) for a in res["attached"]} == {
+        "lin 论文.si1.tsv": ("supplement", "si1", True, None), "lin 论文.md": ("report", "report", True, None),
+        "lin 论文.si2.txt": ("supplement", "si2", False, "empty")}
+    assert {d["doc"]: d["status"] for d in api.get(f"/entity/{res['work_id']}/documents").json()["documents"]} == {
+        "main": "ready", "si1": "ready", "report": "ready"}
+    assert [h["work_id"] for h in search(session, "potoroo1", Filters(scope="source"))] == [res["work_id"]]
+    assert not list((settings.data_dir / "imports" / prog["batch"]).iterdir())
+
+
+def test_the_inbox_takes_them_too(settings, session):
+    from rhizome import inbox
+    from rhizome.services.documents import documents_of
+
+    for name, data in {"lin.yaml": example("deep-grn-atlas.yaml").encode(), "lin.si1.csv": b"gene,note\nA,b\n", "other.csv": b"x,y\n1,2\n"}.items():
+        (settings.inbox / name).write_bytes(data)
+    session.commit()
+    assert inbox.scan() == 1
+    assert sorted(p.name for p in (settings.inbox / "done").iterdir()) == ["lin.si1.csv", "lin.yaml"]
+    assert (settings.inbox / "other.csv").exists() and inbox.status()["ignored"] == ["other.csv"]
+    key = session.execute(select(Entity.key).where(Entity.type == "work")).scalar_one()
+    assert [d["doc"] for d in documents_of(session, key)] == ["si1"]
+    # an export that fails keeps its files, and brings them when it is repaired
+    drift = (ROOT / "backend" / "tests" / "fixtures" / "drift-repairable.yaml").read_bytes()
+    (settings.inbox / "bad.yaml").write_bytes(drift)
+    (settings.inbox / "bad.si1.csv").write_bytes(b"gene,note\nC,d\n")
+    inbox.scan()
+    assert sorted(p.name for p in (settings.inbox / "error").iterdir()) == ["bad.si1.csv", "bad.yaml", "bad.yaml.error.txt"]
+    from rhizome.pipeline.ingest import ingest_file
+
+    fixed = ingest_file(settings.inbox / "error" / "bad.yaml", repair=True)
+    assert fixed.ok and [a["doc"] for a in fixed.attached] == ["si1"] and not list((settings.inbox / "error").iterdir())
+
+
+def test_only_exports_are_listed_as_failed(api, settings):
+    err = settings.inbox / "error"
+    err.mkdir(parents=True, exist_ok=True)
+    (err / "bad.yaml").write_text("rxf_version: 1\n", "utf-8")
+    (err / "bad.yaml.error.txt").write_text("why", "utf-8")
+    (err / "bad.si1.csv").write_text("a,b\n", "utf-8")
+    assert [x["name"] for x in api.get("/inbox/failed").json()["files"]] == ["bad.yaml"]

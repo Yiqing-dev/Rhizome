@@ -191,21 +191,26 @@ def snippet(body: str, terms: list[str], width: int = SNIPPET) -> tuple[int, int
     if len(low) != len(body):  # a few letters change length in lower case: positions would be off
         low = body
     hits = sorted((m.start(), t) for t in terms for m in re.finditer(re.escape(t), low))
-    if not hits:
-        start = 0
-    else:
-        best, start = -1, hits[0][0]
-        for at, _t in hits:
-            n = len({t for p, t in hits if at <= p <= at + width - len(t)})
-            if n > best:
-                best, start = n, at
-        cuts = [m.end() for m in _BREAK.finditer(body) if start - width // 3 <= m.end() <= start]
-        start = min(cuts) if cuts else max(0, start - width // 4)
+    start = 0
+    if hits:
+        best, at, span = 0, 0, 0
+        for i, (p, _t) in enumerate(hits):  # most different words; of those, where they stand closest
+            seen: dict[str, int] = {}
+            for q, t in hits[i:]:
+                if q + len(t) > p + width:
+                    break
+                seen.setdefault(t, q + len(t))
+            if len(seen) > best or (len(seen) == best and max(seen.values(), default=p) - p < span):
+                best, at, span = len(seen), p, max(seen.values(), default=p) - p
+        room = width - span  # what is before must not push the words out at the end
+        cuts = [m.end() for m in _BREAK.finditer(body) if at - min(room, width // 3) <= m.end() <= at]
+        start = min(cuts) if cuts else max(0, at - min(room, width // 4))
     end = min(len(body), start + width)
     if end < len(body):
+        least = at + span if hits else 0
         cuts = [m.start() for m in _BREAK.finditer(body) if start + width // 2 <= m.start() <= end]
         space = body.rfind(" ", start + width // 2, end)
-        end = max(cuts) if cuts else space if space > 0 else end
+        end = max([c for c in cuts if c >= least] or [space if space > least else end])
     return start, end
 
 

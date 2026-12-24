@@ -119,3 +119,34 @@ def test_restore_refuses_while_in_use_and_bad_backups(library, session, settings
     junk.write_bytes(b"not a database at all" * 100)
     with pytest.raises(dbs.RestoreError):
         dbs.restore_database(settings, junk)
+
+
+def test_a_backup_brings_documents_and_their_text_back(library, session, settings, monkeypatch):
+    """F3, F4: the database copy holds links and passages; the files themselves are in raw/, and what is
+    missing there is named instead of being an empty hit."""
+    from rhizome.db.models import DocumentChunk, DocumentLink, Entity
+    from rhizome.db.session import session_scope
+    from rhizome import rawstore
+    from rhizome.services import documents
+    from rhizome.services.search import Filters, search
+
+    r = library["deep-grn-atlas.yaml"]
+    link = documents.attach(session, session.get(Entity, r.work_id), b"gene,note\nPOTOROO1,only\n", role="supplement", name="S1.csv")
+    sha, key = link.raw_sha, r.work_key
+    documents.index_all(session)
+    session.commit()
+    snap = dbs.backup_database(settings, tag="manual")
+    session.query(DocumentChunk).delete()
+    session.query(DocumentLink).delete()
+    session.commit()
+    session.close()
+    dbs.restore_database(settings, snap)
+    with session_scope() as s:
+        with monkeypatch.context() as m:
+            m.setattr(documents, "parse", lambda *a: pytest.fail("read again after a restore"))
+            assert search(s, "potoroo1", Filters(scope="source"))[0]["file"] == "S1.csv"
+            assert not documents.due(s) and rawstore.read(sha, "csv")
+        rawstore.path_for(sha, "csv").unlink()
+        assert search(s, "potoroo1", Filters(scope="source"))  # the text is still there to be quoted
+        documents.index_all(s, scope="all")
+        assert documents.documents_of(s, key)[0]["status"] == "missing"

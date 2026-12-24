@@ -165,7 +165,7 @@
     "tile_delta": "+{{n}} in the last {{days}} days",
     "tile_flat": "none in the last {{days}} days",
     "drop_title": "Drop RXF files here or click to choose",
-    "drop_sub": "Several at once, optionally with same-named PDFs",
+    "drop_sub": "Several at once. Files with the same name come along: lin.pdf, lin.md (report), lin.si1.pdf",
     "inbox_empty": "Inbox empty",
     "inbox_waiting": "{{n}} waiting in the inbox",
     "read_blurb": "Choose the PDF and, if there is one, its supplement. You see what will be sent before anything goes to the Anthropic API.",
@@ -804,7 +804,7 @@
     "done": "Done",
     "close": "Close",
     "summary": "{{ok}} imported, {{failed}} failed",
-    "skipped": "{{n}} files skipped (not RXF): {{files}}",
+    "skipped": "{{n}} files skipped (no RXF, and not named after one): {{files}}",
     "interrupted": "The import stopped before every file was done",
     "cancel": "Cancel import",
     "cancelling": "Cancelling after the current file…",
@@ -817,7 +817,8 @@
     "duplicate": "Already in the library",
     "existing": "This paper already had {{n}} export(s); both are kept.",
     "replace": "Replace the earlier ones",
-    "replaced": "{{n}} earlier export(s) retracted, rebuilding; undo under Decisions."
+    "replaced": "{{n}} earlier export(s) retracted, rebuilding; undo under Decisions.",
+    "attached": "With it:"
   },
   "claim": {
     "key": "Evidence:",
@@ -896,7 +897,8 @@
     "index_unread": "Files whose text could not be read: {{n}}. The reason is on the paper's page.",
     "index_words_only": "Entries found by exact words only until their vectors are computed: {{n}}",
     "line": "line {{n}}",
-    "row": "table row {{n}}"
+    "row": "table row {{n}}",
+    "columns": "columns {{n}}"
   },
   "docs": {
     "title": "Files",
@@ -920,7 +922,7 @@
     "status": {
       "pending": "being read",
       "ready": "searchable",
-      "needs_ocr": "scanned, no text",
+      "needs_ocr": "scanned pages without text; nothing was sent to be recognised",
       "unsupported": "kept, but not searchable",
       "encrypted": "locked with a password",
       "damaged": "damaged",
@@ -933,15 +935,27 @@
       "too_large": "too large",
       "format": "this format is not read yet",
       "file_missing": "it was moved or deleted in the data folder",
-      "failed": "reading it failed; the other files are not affected"
+      "failed": "reading it failed; the other files are not affected",
+      "empty": "it holds no text",
+      "not_a_table": "its rows cannot be told apart",
+      "unreadable": "its content could not be read",
+      "crashed": "reading it stopped the app twice, so it is left alone",
+      "reader_missing": "the PDF reader is missing from this installation"
     },
     "error": {
       "bad_role": "Choose what kind of file it is.",
       "empty": "{{file}} is empty.",
       "main_not_pdf": "{{file}} is not a PDF.",
-      "too_large": "{{file}} is too large."
+      "too_large": "{{file}} is too large.",
+      "not_a_paper": "Files can only be added to a paper.",
+      "is_the_paper": "{{file}} is the paper itself.",
+      "doc_taken": "Another file of this paper has the name of {{file}}.",
+      "bad_doc": "{{file}}: the name for this file can only hold letters, digits, - and _.",
+      "no_files": "Choose a file."
     },
-    "by_hand": "added by hand, independence not checked"
+    "by_hand": "added by hand, independence not checked",
+    "rows": "rows: {{n}}",
+    "left_out": "very large: only the first {{n}} passages are searched"
   },
   "origin_of": {
     "paper": "paper",
