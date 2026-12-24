@@ -76,7 +76,15 @@
     "results_of": "{{n}} of {{total}}",
     "results_more": "{{n}}+ results",
     "load_more": "Load more",
-    "more_filters": "More filters"
+    "more_filters": "More filters",
+    "scope": "What to search",
+    "scope_assets": "Assets and evidence",
+    "scope_reports": "Reports",
+    "scope_source": "Paper text and supplements",
+    "scope_all": "Everything",
+    "any_claim": "Any claim",
+    "with_jump": "Only logical leaps",
+    "without_jump": "Without logical leaps"
   },
   "home": {
     "ingested": "Ingested {{work}}",
@@ -615,7 +623,24 @@
     "model_downloading": "Downloading {{model}}: {{done}} of {{total}}",
     "model_cancel": "Stop the download",
     "model_download_starts": "Preparing the download…",
-    "model_download_failed": "The model was not downloaded; the library still uses the one before. Choose it again to continue where it stopped."
+    "model_download_failed": "The model was not downloaded; the library still uses the one before. Choose it again to continue where it stopped.",
+    "index": "Search index",
+    "index_hint": "What the search can look into. Indexing runs on this computer and sends nothing anywhere.",
+    "index_again": "Index again",
+    "index_done": "Indexing finished.",
+    "index_files": "Files",
+    "index_entries": "Entries",
+    "index_no_files": "none yet",
+    "index_kind": {
+      "claim_statement": "statements",
+      "asset_context": "asset notes",
+      "issue": "issues",
+      "card": "review cards",
+      "question": "questions",
+      "report": "report passages",
+      "source": "paper passages",
+      "supplement": "supplement passages"
+    }
   },
   "lang": {
     "short_en": "EN",
@@ -797,5 +822,88 @@
     "good": "good match",
     "legend": "Without “good match”, a result is only possibly related.",
     "close": "Close"
+  },
+  "source": {
+    "kind": {
+      "claim_statement": "States",
+      "against": "Contradicts",
+      "asset_context": "In this paper",
+      "issue": "Issue",
+      "card": "Review card",
+      "question": "Question it answers",
+      "report": "Report",
+      "source": "Paper text",
+      "supplement": "Supplement"
+    },
+    "verification": {
+      "unverified": "not checked against the paper",
+      "located": "found in the paper",
+      "checked": "checked against the paper",
+      "disputed": "disputed"
+    },
+    "page": "p. {{p}}",
+    "pages": "pp. {{p}}",
+    "lines": "lines {{n}}",
+    "rows": "table rows {{n}}",
+    "show": "Show in context",
+    "hide": "Hide context",
+    "folded": "neighbouring matches: {{n}}",
+    "copy": "Copy with source",
+    "copied": "Copied with its source.",
+    "copy_failed": "The clipboard is blocked. Select the text to copy it.",
+    "original": "Open original",
+    "no_original": "The original file is not on this computer. The text and its place are still here to copy.",
+    "index_partial": "Papers from before the update are still being indexed, so some conditions, issues and cards may be missing from the results.",
+    "index_missing": "This library copy has no evidence index yet: only names and definitions are searched. Sync it again from the updated app.",
+    "index_pending": "Files still being read: {{n}}",
+    "index_not_synced": "Files that stay on the computer with the library and cannot be searched here: {{n}}",
+    "index_unread": "Files whose text could not be read: {{n}}. The reason is on the paper's page.",
+    "index_words_only": "Entries found by exact words only until their vectors are computed: {{n}}",
+    "line": "line {{n}}",
+    "row": "table row {{n}}"
+  },
+  "docs": {
+    "title": "Files",
+    "kind": "Kind of file",
+    "role": {
+      "main": "Paper",
+      "report": "Report",
+      "open_report": "Open reading",
+      "supplement": "Supplement"
+    },
+    "only_rxf": "Only the RXF export is here. Add the PDF, a report or a supplement to search their text too.",
+    "none_here": "No files of this kind have been added: only RXF exports are here. Files are added on a paper's page.",
+    "add": "Add files…",
+    "hint": "PDF, Markdown, text, CSV or TSV. Read and searched on this computer only.",
+    "added": "Files added: {{n}}. They are being read.",
+    "remove": "Remove",
+    "remove_confirm": "Remove “{{name}}” from this paper? Its text is no longer searched.",
+    "passages": "passages: {{n}}",
+    "pages": "pages: {{n}}",
+    "unread_pages": "pages without text: {{pages}}",
+    "status": {
+      "pending": "being read",
+      "ready": "searchable",
+      "needs_ocr": "scanned, no text",
+      "unsupported": "kept, but not searchable",
+      "encrypted": "locked with a password",
+      "damaged": "damaged",
+      "missing": "file is gone",
+      "error": "could not be read",
+      "not_synced": "text stays on the computer with the library"
+    },
+    "why": {
+      "not_text": "not a text file",
+      "too_large": "too large",
+      "format": "this format is not read yet",
+      "file_missing": "it was moved or deleted in the data folder",
+      "failed": "reading it failed; the other files are not affected"
+    },
+    "error": {
+      "bad_role": "Choose what kind of file it is.",
+      "empty": "{{file}} is empty.",
+      "main_not_pdf": "{{file}} is not a PDF.",
+      "too_large": "{{file}} is too large."
+    }
   }
 }

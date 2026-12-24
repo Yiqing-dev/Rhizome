@@ -182,3 +182,64 @@ def test_download_hints(acc, db, expect, absent):
 
     hint = download_hint(acc, db)
     assert expect in hint and absent not in hint, hint
+
+
+# ---- what a snapshot carries (0.1.23) -----------------------------------------------------------
+
+REPORT = "# Review\n\n## Methods\n\nThe sentinel word is wombatronic, only written in this report.\n"
+
+
+@pytest.fixture()
+def with_report(library, session, settings, tmp_path):
+    from rhizome import jobs
+    from rhizome.db.models import KV, Entity
+    from rhizome.services import documents
+    from rhizome.services.snapshot import make_snapshot
+
+    w = session.get(Entity, library["deep-grn-atlas.yaml"].work_id)
+    link = documents.attach(session, w, REPORT.encode(), role="report", name="notes.md")
+    documents.index_link(session, link)
+    jobs.enqueue(session, "sync", {"remote": "/tmp/numbatic/path"})
+    session.add(KV(k="import:abc", v={"files": ["/tmp/numbatic/x.yaml"]}))
+    session.commit()
+    return make_snapshot(settings, tmp_path / "remote" / "rhizome.db"), w
+
+
+def test_a_snapshot_has_the_evidence_but_no_full_text(with_report):
+    snap, w = with_report
+    blob = snap.read_bytes()
+    assert b"wombatronic" not in blob and "wombatronic".encode("utf-16-le") not in blob and b"numbatic" not in blob
+    assert b"wom" not in b"".join(r[0] for r in sqlite3.connect(snap).execute("select block from chunk_fts_data"))
+    assert sorted(p.name for p in snap.parent.iterdir()) == ["rhizome.db"]
+    run = lambda *a: runner.invoke(app, ["--snapshot", str(snap), *a])  # noqa: E731
+    hit = json.loads(run("--json", "search", "pseudotime").output)[0]
+    assert hit["matched_evidence"][0]["boundary"] == "Pseudotime ordering; no time-resolved sampling."
+    r = run("search", "wombatronic", "--scope", "reports")
+    assert r.exit_code == 0 and "stay on the computer" in r.output  # not synced, not "nothing found"
+    from rhizome.client import connect
+
+    c = connect(snapshot=snap)
+    assert [(d["name"], d["status"]) for d in c.documents(w.key)["documents"]] == [("notes.md", "not_synced")]
+    st = c.index_status()
+    assert st["documents"] == {"report": {"not_synced": 1}} and "report" not in st["chunks"] and st["without_vector"] == 0
+    with pytest.raises(PermissionError):
+        c.attach(w.key, [("a.md", b"x")], "report")
+    for cmd in (["attach", w.key, str(EXAMPLES / "light-scenic-benchmark.yaml")], ["reindex"]):
+        assert run(*cmd).exit_code == 2
+
+
+def test_a_snapshot_from_before_the_index_searches_as_before(with_report):
+    snap, _w = with_report
+    with sqlite3.connect(snap) as c:
+        for t in ("chunk_fts", "chunk_embedding", "document_chunk", "document_link"):
+            c.execute(f"drop table {t}")
+        c.execute("update alembic_version set version_num = '0005'")
+    c.close()
+    before = snap.read_bytes()
+    for args in (["search", "DomainGAT"], ["search", "DomainGAT", "--scope", "all"], ["recall", "graph attention spatial domains"],
+                 ["get", "domaingat"], ["search", ""]):
+        r = runner.invoke(app, ["--snapshot", str(snap), "--json", *args])
+        assert r.exit_code == 0, r.output
+    hits = json.loads(runner.invoke(app, ["--snapshot", str(snap), "--json", "search", "DomainGAT"]).stdout)
+    assert hits[0]["name"] == "DomainGAT" and hits[0]["matched_evidence"] == []
+    assert snap.read_bytes() == before

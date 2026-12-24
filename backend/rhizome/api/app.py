@@ -20,7 +20,7 @@ from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from .. import __version__, jobs
+from .. import __version__, jobs, rawstore
 from ..config import (Settings, get_settings, redact_url, set_settings, settings_problems, token_path, ui_language,
                       update_settings)
 from ..db.models import EDGE_TYPES, Entity, HumanDecision, Job
@@ -62,9 +62,18 @@ class InboxRetryBody(BaseModel):
     repair: bool = False
 
 
+SearchScope = Literal["assets", "reports", "source", "all"]
+
+
 class RecallBody(BaseModel):
     text: str
     limit: int | None = None
+    scope: SearchScope = "assets"
+
+
+class IndexBody(BaseModel):
+    scope: Literal["missing", "all"] = "missing"
+    work_id: int | None = None
 
 
 TopicScope = Literal["auto", "about", "applicable", "all"]
@@ -446,14 +455,40 @@ def create_app(settings: Settings | None = None, read_only: bool = False, start_
     @app.get("/search", dependencies=A)
     def search(q: str = "", types: str | None = None, edge_type: str | None = None, organism: str | None = None,
                modality: str | None = None, year_min: int | None = None, year_max: int | None = None,
-               tier: int | None = None, topic: int | None = None, limit: int = Query(20, le=100),
-               offset: int = 0, s: Session = Depends(db)) -> dict[str, Any]:
+               tier: int | None = None, topic: int | None = None, scope: SearchScope = "assets",
+               logic_jump: bool | None = None, limit: int = Query(20, ge=1, le=100),
+               offset: int = Query(0, ge=0), s: Session = Depends(db)) -> dict[str, Any]:
         from ..services.search import DEFAULT_TYPES, Filters, search_page
 
         f = Filters(types=tuple(types.split(",")) if types else DEFAULT_TYPES, edge_type=edge_type,
                     organism=organism, modality=modality, year_min=year_min, year_max=year_max, tier=tier,
-                    topic=topic)
+                    topic=topic, scope=scope, logic_jump=logic_jump)
         return search_page(s, q, f, limit=limit, offset=offset)
+
+    @app.get("/chunks/{chunk_key}", dependencies=A)
+    def chunk(chunk_key: str, around: int = Query(1, ge=0, le=3), s: Session = Depends(db)) -> dict[str, Any]:
+        """One passage or statement in full, with its neighbours in the document."""
+        from ..services.document_search import excerpt
+
+        out = excerpt(s, chunk_key, around)
+        if out is None:
+            raise HTTPException(404, _("api.not_found"))
+        return out
+
+    @app.get("/index/status", dependencies=A)
+    def index_status(s: Session = Depends(db)) -> dict[str, Any]:
+        from ..services.evidence_search import status
+
+        return status(s)
+
+    @app.post("/index/rebuild", dependencies=W)
+    def index_rebuild(body: IndexBody, s: Session = Depends(db)) -> dict[str, Any]:
+        """Bring the evidence index up to date in the background: what it lacks, or (``all``) every file
+        and record read again, of one paper or the whole library. Nothing is sent anywhere."""
+        payload: dict[str, Any] = {} if body.scope == "missing" else {"scope": "all"}
+        if body.work_id is not None:
+            payload["work"] = _paper(s, body.work_id).key
+        return jobs.job_view(jobs.enqueue(s, "index_documents", payload))
 
     # touch=false: a machine reader (Claude's rhz_get) looking something up is not you seeing it,
     # so it must not reset the forgetting clock recall relies on
@@ -502,6 +537,79 @@ def create_app(settings: Settings | None = None, read_only: bool = False, start_
         from ..services.views import entity_edges as ee
 
         return ee(s, entity_id, type, offset, limit)
+
+    # ---- files of a paper ----
+    def _paper(s: Session, work_id: int) -> Entity:
+        e = s.get(Entity, work_id)
+        if e is None or e.type != "work" or e.status == "rejected":
+            raise HTTPException(404, _("api.not_found"))
+        return e
+
+    @app.get("/entity/{work_id}/documents", dependencies=A)
+    def documents(work_id: int, s: Session = Depends(db)) -> dict[str, Any]:
+        from ..services.documents import documents_of
+
+        return {"documents": documents_of(s, _paper(s, work_id).key)}
+
+    @app.post("/entity/{work_id}/documents", dependencies=W)
+    async def attach_documents(work_id: int, request: Request, s: Session = Depends(db)) -> dict[str, Any]:
+        """Files for a paper the library has (multipart ``files`` + ``role`` + optional ``doc``): kept in raw/,
+        read and indexed on this computer in the background."""
+        from ..services.documents import DocumentError, attach_files, documents_of
+
+        form = await request.form()
+        files = [(f.filename or "file", await f.read()) for f in form.getlist("files") if not isinstance(f, str)]
+        role, doc = str(form.get("role") or "supplement"), str(form.get("doc") or "") or None
+
+        def run() -> dict[str, Any]:
+            work = _paper(s, work_id)
+            try:
+                made = attach_files(s, work, files, role, doc)
+            except DocumentError as e:
+                s.rollback()
+                raise HTTPException(422, {"code": e.code, "file": e.file})
+            job = jobs.enqueue(s, "index_documents", {})
+            return {"ok": True, "documents": documents_of(s, work.key), "attached": made, "job": jobs.job_view(job)}
+
+        return await run_in_threadpool(run)
+
+    def _link(s: Session, work_id: int, link_key: str) -> Any:
+        from sqlalchemy import select
+
+        from ..db.models import DocumentLink
+
+        link = s.execute(select(DocumentLink).where(DocumentLink.link_key == link_key, DocumentLink.active,
+                                                    DocumentLink.work_key == _paper(s, work_id).key)).scalar_one_or_none()
+        if link is None:
+            raise HTTPException(404, _("api.not_found"))
+        return link
+
+    @app.delete("/entity/{work_id}/documents/{link_key}", dependencies=W)
+    def detach_document(work_id: int, link_key: str, s: Session = Depends(db)) -> dict[str, Any]:
+        """Take a file off a paper again. Its bytes stay in raw/; the paper's own PDF and reports written
+        with an export go with that export instead."""
+        from ..services.documents import detach, documents_of
+
+        link = _link(s, work_id, link_key)
+        if link.extraction_id is not None:
+            raise HTTPException(409, {"code": "belongs_to_export"})
+        detach(s, link)
+        return {"documents": documents_of(s, link.work_key)}
+
+    @app.get("/entity/{work_id}/documents/{link_key}/file", dependencies=A)
+    def document_file(work_id: int, link_key: str, s: Session = Depends(db)) -> FileResponse:
+        """The stored original. Always a download of inert bytes, except a PDF, which the browser shows."""
+        from ..db.models import RawObject
+
+        link = _link(s, work_id, link_key)
+        obj = s.get(RawObject, link.raw_sha)
+        p = rawstore.path_for(link.raw_sha, obj.kind) if obj is not None else None
+        if p is None or not p.is_file():
+            raise HTTPException(404, {"code": "file_missing"})
+        pdf = obj.kind == "pdf"
+        return FileResponse(p, media_type="application/pdf" if pdf else "application/octet-stream", filename=link.name,
+                            content_disposition_type="inline" if pdf else "attachment",
+                            headers={"X-Content-Type-Options": "nosniff"})
 
     # ---- topics ----
     @app.get("/topic/{topic_id}/assets", dependencies=A)
@@ -674,14 +782,14 @@ def create_app(settings: Settings | None = None, read_only: bool = False, start_
     def recall(body: RecallBody, s: Session = Depends(db)) -> dict[str, Any]:
         from ..services.recall import recall_plan
 
-        return recall_plan(s, body.text, body.limit)
+        return recall_plan(s, body.text, body.limit, body.scope)
 
     @app.post("/recall/code", dependencies=A)
     def recall_code(body: RecallBody, s: Session = Depends(db)) -> dict[str, Any]:
         from ..services.recall import context_from_code, recall_plan
 
         ctx = context_from_code(body.text)
-        return {"context": ctx, **recall_plan(s, ctx, body.limit)}
+        return {"context": ctx, **recall_plan(s, ctx, body.limit, body.scope)}
 
     @app.get("/digest", dependencies=A)
     def digest(days: int = 7, s: Session = Depends(db)) -> dict[str, Any]:
@@ -736,6 +844,8 @@ def create_app(settings: Settings | None = None, read_only: bool = False, start_
     # ---- jobs ----
     @app.post("/jobs", dependencies=W)
     def create_job(body: JobBody, s: Session = Depends(db)) -> dict[str, Any]:
+        if body.kind in jobs.DEDICATED:  # they act on files or cost money: their own route checks what they get
+            raise HTTPException(422, _("api.job_dedicated", kind=body.kind))
         try:
             return jobs.job_view(jobs.enqueue(s, body.kind, body.payload))
         except ValueError as e:
@@ -762,6 +872,13 @@ def create_app(settings: Settings | None = None, read_only: bool = False, start_
     @app.get("/jobs/{job_id}", dependencies=A)
     def job(job_id: int, s: Session = Depends(db)) -> dict[str, Any]:
         j = s.get(Job, job_id)
+        if j is None:
+            raise HTTPException(404, _("api.not_found"))
+        return jobs.job_view(j)
+
+    @app.post("/jobs/{job_id}/cancel", dependencies=W)
+    def cancel_job(job_id: int, s: Session = Depends(db)) -> dict[str, Any]:
+        j = jobs.request_cancel(s, job_id)
         if j is None:
             raise HTTPException(404, _("api.not_found"))
         return jobs.job_view(j)

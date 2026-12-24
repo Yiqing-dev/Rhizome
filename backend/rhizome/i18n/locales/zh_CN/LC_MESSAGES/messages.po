@@ -4,6 +4,84 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Language: zh_CN\n"
 
+msgid "api.job_dedicated"
+msgstr "{kind} 类任务只能从它自己的页面或命令启动。"
+
+msgid "cli.against"
+msgstr "反对该命题"
+
+msgid "cli.index_partial"
+msgstr "索引尚未完成，结果可能不全：应用会在后台补完，也可以运行 rhz reindex。"
+
+msgid "cli.logic_jump"
+msgstr "逻辑跳跃"
+
+msgid "cli.not_synced"
+msgstr "这份快照不含报告和全文：它们只留在存放文献库的电脑上，请在那台电脑上搜索。"
+
+msgid "cli.only_rxf"
+msgstr "目前只有 RXF：还没有挂载报告、PDF 或补充材料（rhz attach）。"
+
+msgid "cli.reindex_done"
+msgstr "索引已更新：整理 {papers} 篇论文，读取 {files} 个文件，新增 {vectors} 个向量。"
+
+msgid "cli.reindex_queued"
+msgstr "已排队，任务编号 {id}。"
+
+msgid "doc.bad_doc"
+msgstr "短名只能含字母、数字、- 和 _，最多 32 个字符。"
+
+msgid "doc.bad_role"
+msgstr "角色只能是 supplement、report 或 main。"
+
+msgid "doc.doc_for_one"
+msgstr "一次只能为一个文件指定短名。"
+
+msgid "doc.doc_taken"
+msgstr "这篇论文已有同名（短名）的文件。"
+
+msgid "doc.empty"
+msgstr "文件为空，或没有文字。"
+
+msgid "doc.encrypted"
+msgstr "PDF 有密码保护。"
+
+msgid "doc.failed"
+msgstr "读取失败，下次会重试。"
+
+msgid "doc.file_missing"
+msgstr "存储的文件缺失。"
+
+msgid "doc.format"
+msgstr "无法读取这种格式；文件已保留。"
+
+msgid "doc.is_the_paper"
+msgstr "这是论文主文件本身，不是补充材料。"
+
+msgid "doc.main_not_pdf"
+msgstr "论文主文件必须是 PDF。"
+
+msgid "doc.needs_ocr"
+msgstr "页面是没有文字的图像；已保留，但无法搜索。"
+
+msgid "doc.no_files"
+msgstr "没有给出文件。"
+
+msgid "doc.no_paper"
+msgstr "文献库中没有这篇论文。"
+
+msgid "doc.not_a_paper"
+msgstr "只能给论文挂载文件。"
+
+msgid "doc.not_text"
+msgstr "无法读取文字（编码未知）。"
+
+msgid "doc.too_large"
+msgstr "文件太大。"
+
+msgid "doc.unreadable"
+msgstr "文件损坏或无法读取。"
+
 msgid "rxf.yaml_error"
 msgstr "YAML 无法解析：{detail}"
 

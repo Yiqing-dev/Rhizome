@@ -59,7 +59,7 @@ EDGE_STATUS = ("auto", "confirmed", "rejected")
 class RawObject(Base):
     __tablename__ = "raw_object"
     sha256: Mapped[str] = mapped_column(String(64), primary_key=True)
-    kind: Mapped[str] = mapped_column(String(16))  # rxf | pdf
+    kind: Mapped[str] = mapped_column(String(16))  # rxf | pdf | openalex | report | text | csv | tsv | bin
     uri: Mapped[str] = mapped_column(Text)  # original file name
     work_key: Mapped[str | None] = mapped_column(String(255), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
@@ -147,6 +147,72 @@ class Embedding(Base):
     model: Mapped[str] = mapped_column(String(64), primary_key=True)
     dim: Mapped[int] = mapped_column(Integer)
     vec: Mapped[bytes] = mapped_column(LargeBinary)  # float32, L2-normalised
+
+
+class DocumentLink(Base):
+    """Which stored file belongs to which paper, and as what (the PDF, a supplement, a reading report).
+
+    The bytes live once in raw/ (L0); the same bytes may belong to several papers, each with its own
+    link. ``work_key`` follows merges; ``owner_key`` and ``rxf_sha`` say whose file it was when it was
+    attached, so an undone merge gives it back."""
+
+    __tablename__ = "document_link"
+    __table_args__ = (Index("ix_document_link_work", "work_key", "role"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    link_key: Mapped[str] = mapped_column(String(64), unique=True)  # hash of owner, role and raw_sha
+    work_key: Mapped[str] = mapped_column(String(255))
+    owner_key: Mapped[str] = mapped_column(String(255))
+    rxf_sha: Mapped[str | None] = mapped_column(String(64))
+    extraction_id: Mapped[int | None] = mapped_column(Integer, index=True)
+    run_id: Mapped[str | None] = mapped_column(String(64), index=True)
+    raw_sha: Mapped[str] = mapped_column(String(64), index=True)
+    role: Mapped[str] = mapped_column(String(16))  # main | supplement | report | open_notes | comparison
+    doc: Mapped[str] = mapped_column(String(32))  # its name inside the paper: main, si1, report, ...
+    name: Mapped[str] = mapped_column(Text)  # original file name, for display only
+    mime: Mapped[str | None] = mapped_column(String(64))
+    parent_sha: Mapped[str | None] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)  # ready | pending | missing | unsupported | error
+    detail: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # reason, pages, pages without text
+    parser_version: Mapped[str | None] = mapped_column(String(64))
+    generation: Mapped[int] = mapped_column(Integer, default=0)  # how often its text was taken in
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class DocumentChunk(Base):
+    """One searchable piece of what the library holds, with where it came from: a paper's own statement
+    of a claim, an issue, a review card, a retrieval question, a passage of a report or of the paper.
+    Derived: rebuilt from L1 and the linked files. ``chunk_key`` is made of the source, the place in it
+    and the way it was cut, never of a title, a model or a row id."""
+
+    __tablename__ = "document_chunk"
+    __table_args__ = (Index("ix_document_chunk_work", "work_key", "source_kind"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    chunk_key: Mapped[str] = mapped_column(String(64), unique=True)
+    work_key: Mapped[str] = mapped_column(String(255))
+    entity_key: Mapped[str | None] = mapped_column(String(255), index=True)
+    extraction_id: Mapped[int | None] = mapped_column(Integer, index=True)
+    link_key: Mapped[str | None] = mapped_column(String(64), index=True)
+    source_kind: Mapped[str] = mapped_column(String(16), index=True)
+    source_sha: Mapped[str | None] = mapped_column(String(64), index=True)
+    item_path: Mapped[str] = mapped_column(String(255))
+    seq: Mapped[int] = mapped_column(Integer, default=0)  # order inside its document
+    locator_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    text: Mapped[str] = mapped_column(Text)
+    text_hash: Mapped[str] = mapped_column(String(64))
+    meta_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    parser_version: Mapped[str] = mapped_column(String(64))
+    generation: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class ChunkEmbedding(Base):
+    __tablename__ = "chunk_embedding"
+    __table_args__ = (Index("ix_chunk_embedding_text", "text_hash", "model"),)
+    chunk_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    model: Mapped[str] = mapped_column(String(64), primary_key=True)
+    text_hash: Mapped[str] = mapped_column(String(64))
+    dim: Mapped[int] = mapped_column(Integer)
+    vec: Mapped[bytes] = mapped_column(LargeBinary)  # float16, L2-normalised
 
 
 class VectorCache(Base):

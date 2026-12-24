@@ -76,7 +76,15 @@
     "results_of": "{{n}} / {{total}} 条",
     "results_more": "{{n}}+ 条结果",
     "load_more": "加载更多",
-    "more_filters": "更多筛选"
+    "more_filters": "更多筛选",
+    "scope": "检索范围",
+    "scope_assets": "资产与证据",
+    "scope_reports": "报告",
+    "scope_source": "原文与补充材料",
+    "scope_all": "全部",
+    "any_claim": "任意论断",
+    "with_jump": "只看有逻辑跳跃的",
+    "without_jump": "只看没有逻辑跳跃的"
   },
   "home": {
     "ingested": "已摄入 {{work}}",
@@ -615,7 +623,24 @@
     "model_downloading": "正在下载 {{model}}：{{done}} / {{total}}",
     "model_cancel": "停止下载",
     "model_download_starts": "正在准备下载…",
-    "model_download_failed": "模型没有下载成功，资料库仍在使用原来的模型。再次选择它会从中断处继续。"
+    "model_download_failed": "模型没有下载成功，资料库仍在使用原来的模型。再次选择它会从中断处继续。",
+    "index": "检索索引",
+    "index_hint": "检索能覆盖的内容。索引在本机建立，不向外发送任何东西。",
+    "index_again": "重新索引",
+    "index_done": "索引完成。",
+    "index_files": "文件",
+    "index_entries": "条目",
+    "index_no_files": "还没有",
+    "index_kind": {
+      "claim_statement": "陈述",
+      "asset_context": "资产说明",
+      "issue": "问题",
+      "card": "复习卡",
+      "question": "触发问题",
+      "report": "报告段落",
+      "source": "原文段落",
+      "supplement": "补充材料段落"
+    }
   },
   "lang": {
     "short_en": "EN",
@@ -797,5 +822,88 @@
     "good": "匹配度高",
     "legend": "没有标“匹配度高”的，只是可能相关。",
     "close": "关闭"
+  },
+  "source": {
+    "kind": {
+      "claim_statement": "陈述",
+      "against": "反驳",
+      "asset_context": "在该文中",
+      "issue": "问题",
+      "card": "复习卡",
+      "question": "可回答的问题",
+      "report": "报告",
+      "source": "论文原文",
+      "supplement": "补充材料"
+    },
+    "verification": {
+      "unverified": "未与原文核对",
+      "located": "已在原文中定位",
+      "checked": "已与原文核对",
+      "disputed": "有争议"
+    },
+    "page": "第 {{p}} 页",
+    "pages": "第 {{p}} 页",
+    "lines": "第 {{n}} 行",
+    "rows": "表格第 {{n}} 行",
+    "show": "查看上下文",
+    "hide": "收起上下文",
+    "folded": "相邻命中 {{n}} 段",
+    "copy": "连同出处复制",
+    "copied": "已连同出处复制。",
+    "copy_failed": "剪贴板被禁用，请选中文字复制。",
+    "original": "打开原件",
+    "no_original": "这台电脑上没有原件，文字和位置仍可复制。",
+    "index_partial": "更新前入库的论文还在建立索引，部分限定条件、问题和复习卡可能暂时搜不到。",
+    "index_missing": "这份资料库副本还没有证据索引，只能搜名称和定义。请用更新后的应用重新同步。",
+    "index_pending": "还在读取的文件：{{n}} 个",
+    "index_not_synced": "全文只留在资料库所在的电脑上、这里搜不到的文件：{{n}} 个",
+    "index_unread": "读不出文字的文件：{{n}} 个，原因见论文页。",
+    "index_words_only": "向量尚未算好、暂时只能按原词找到的条目：{{n}} 条",
+    "line": "第 {{n}} 行",
+    "row": "表格第 {{n}} 行"
+  },
+  "docs": {
+    "title": "文件",
+    "kind": "文件类型",
+    "role": {
+      "main": "论文",
+      "report": "报告",
+      "open_report": "独立阅读",
+      "supplement": "补充材料"
+    },
+    "only_rxf": "当前只有 RXF。添加 PDF、报告或补充材料后，也能检索它们的正文。",
+    "none_here": "当前只有 RXF，还没有这类文件。可以在论文页添加。",
+    "add": "添加文件…",
+    "hint": "支持 PDF、Markdown、文本、CSV、TSV，只在本机读取和检索。",
+    "added": "已添加 {{n}} 个文件，正在读取。",
+    "remove": "移除",
+    "remove_confirm": "从这篇论文移除“{{name}}”？之后不再检索它的正文。",
+    "passages": "{{n}} 段",
+    "pages": "{{n}} 页",
+    "unread_pages": "没有文字的页：{{pages}}",
+    "status": {
+      "pending": "读取中",
+      "ready": "可检索",
+      "needs_ocr": "扫描件，没有文字",
+      "unsupported": "已保存，但不能检索",
+      "encrypted": "有密码保护",
+      "damaged": "文件损坏",
+      "missing": "文件不见了",
+      "error": "读取失败",
+      "not_synced": "正文只留在资料库所在的电脑上"
+    },
+    "why": {
+      "not_text": "不是文本文件",
+      "too_large": "文件太大",
+      "format": "暂不支持读取这种格式",
+      "file_missing": "数据目录里的文件被移动或删除",
+      "failed": "读取时出错，不影响其他文件"
+    },
+    "error": {
+      "bad_role": "请选择文件类型。",
+      "empty": "{{file}} 是空文件。",
+      "main_not_pdf": "{{file}} 不是 PDF。",
+      "too_large": "{{file}} 太大。"
+    }
   }
 }

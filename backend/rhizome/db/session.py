@@ -366,9 +366,9 @@ def copy_sqlite(src: Path, dst: Path) -> None:
 
 
 def include_object(obj, name, type_, reflected, compare_to) -> bool:
-    """Alembic filter: the FTS5 virtual table and its shadow tables are not in the models, so
+    """Alembic filter: the FTS5 virtual tables and their shadow tables are not in the models, so
     autogenerate must not propose dropping them."""
-    return not (type_ == "table" and name and name.startswith("entity_fts"))
+    return not (type_ == "table" and name and name.startswith(("entity_fts", "chunk_fts")))
 
 
 class SchemaTooNew(RuntimeError):
@@ -488,16 +488,14 @@ def init_db(settings: Settings | None = None) -> Engine:
 _fts_broken: set[str] = set()
 
 
-def has_fts(session: Session) -> bool:
+def has_fts(session: Session, table: str = "entity_fts") -> bool:
     """The FTS5 trigram table exists *and* this SQLite can query it. An old libsqlite3 (< 3.34,
     common on cluster login nodes) has no trigram tokenizer: the first query fails and keyword
-    search falls back to alias substring matching for the rest of the process."""
+    search falls back to substring matching for the rest of the process."""
     bind = session.get_bind()
     if bind.dialect.name != "sqlite" or str(bind.url) in _fts_broken:
         return False
-    row = session.execute(
-        text("select 1 from sqlite_master where type='table' and name='entity_fts'")
-    ).first()
+    row = session.execute(text("select 1 from sqlite_master where type='table' and name=:t"), {"t": table}).first()
     return row is not None
 
 
@@ -507,4 +505,4 @@ def fts_unavailable(session: Session, error: Exception) -> None:
     if url not in _fts_broken:
         _fts_broken.add(url)
         log.warning("full-text search unavailable (SQLite %s, need >= 3.34 with FTS5 trigram): %s; "
-                    "keyword search uses alias matching only", sqlite3.sqlite_version, error)
+                    "keyword search uses substring matching only", sqlite3.sqlite_version, error)

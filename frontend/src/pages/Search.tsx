@@ -1,15 +1,40 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { api, errorText, type Hit } from "../api";
+import { api, errorText, isPassage, type IndexStatus, type SearchPage as Page, type SearchResult, type SearchScope } from "../api";
 import { EmptyState, HitRow, Loading } from "../components/common";
+import { PassageRow } from "../components/SourceExcerpt";
 import { SearchIcon } from "../components/icons";
 import { go } from "../router";
 
 const TYPES = ["work", "dataset", "method", "idea", "claim", "topic"];
 const ROLES = ["", "proposes", "uses", "produces", "evaluates", "supports", "contradicts"];
 const PAGE = 20;
-const ADVANCED = ["organism", "modality", "year_min", "year_max", "edge_type"];
+const ADVANCED = ["organism", "modality", "year_min", "year_max", "edge_type", "logic_jump"];
+const SCOPES: SearchScope[] = ["assets", "reports", "source", "all"];
+const ROLES_IN: Record<SearchScope, string[]> = {
+  assets: [], reports: ["report", "open_report"], source: ["main", "supplement"], all: ["report", "open_report", "main", "supplement"],
+};
+
+/** What the search could not look at, so that no hits is not read as "not in there". */
+function IndexNotes({ scope, index }: { scope: SearchScope; index: IndexStatus }) {
+  const { t } = useTranslation();
+  const n = (...states: string[]) => ROLES_IN[scope].reduce((sum, role) =>
+    sum + Object.entries(index.documents[role as keyof IndexStatus["documents"]] ?? {})
+      .filter(([st]) => !states.length || states.includes(st)).reduce((a, [, k]) => a + (k ?? 0), 0), 0);
+  const notes: string[] = [];
+  if (index.records === "missing") notes.push(t("source.index_missing"));
+  if (index.records === "partial") notes.push(t("source.index_partial"));
+  if (scope !== "assets" && index.records !== "missing") {
+    if (!n()) notes.push(t("docs.none_here"));
+    if (n("pending")) notes.push(t("source.index_pending", { n: n("pending") }));
+    if (n("not_synced")) notes.push(t("source.index_not_synced", { n: n("not_synced") }));
+    const unread = n("needs_ocr", "unsupported", "encrypted", "damaged", "missing", "error");
+    if (unread) notes.push(t("source.index_unread", { n: unread }));
+  }
+  if (index.without_vector) notes.push(t("source.index_words_only", { n: index.without_vector }));
+  return notes.length ? <ul className="plain small muted index-notes">{notes.map((x) => <li key={x}>{x}</li>)}</ul> : null;
+}
 
 /** The query without paging: the page is keyed on it (App.tsx), so a top-bar search remounts the
  * form with the new values, while "load more" only changes the offset. */
@@ -30,19 +55,21 @@ export default function SearchPage({ query }: { query: URLSearchParams }) {
   const params = Object.fromEntries(query.entries());
   const offset = Number(params.offset ?? 0) || 0;
   const browsing = !q && !!params.types;  // tiles on the home page: list everything of a type
-  const [items, setItems] = useState<Hit[]>([]);
-  const [page, setPage] = useState<{ has_more?: boolean; total?: number } | null>(null);
+  const scope = (SCOPES as string[]).includes(params.scope) ? (params.scope as SearchScope) : "assets";
+  const passagesOnly = scope === "reports" || scope === "source";  // what kind of asset does not apply to them
+  const [items, setItems] = useState<SearchResult[]>([]);
+  const [page, setPage] = useState<Omit<Page, "results"> | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     if (!(q || browsing)) { setItems([]); setPage(null); return; }
     let live = true;
     setLoading(true);
-    api.search(q, { ...params, limit: PAGE, offset })
+    api.searchIn(scope, q, { ...params, limit: PAGE, offset })
       .then((r) => {
         if (!live) return;
         setItems((prev) => (offset > 0 ? [...prev, ...r.results] : r.results));
-        setPage({ has_more: r.has_more, total: r.total });
+        setPage(r);
         setError(null);
       })
       .catch((e) => live && setError(errorText(e, t)))
@@ -50,6 +77,11 @@ export default function SearchPage({ query }: { query: URLSearchParams }) {
     return () => { live = false; };
   }, [query.toString()]);  // eslint-disable-line react-hooks/exhaustive-deps
   const set = (k: string, v: string) => setForm((f) => ({ ...f, [k]: v }));
+  const pick = (s: SearchScope) => {
+    const next: Record<string, string> = { ...form, scope: s === "assets" ? "" : s };
+    if (s === "reports" || s === "source") delete next.types;
+    go("search", next);
+  };
   const types = (form.types ?? "").split(",").filter(Boolean);
   const toggleType = (ty: string) => set("types", (types.includes(ty) ? types.filter((x) => x !== ty) : [...types, ty]).join(","));
   const n = items.length;
@@ -66,14 +98,19 @@ export default function SearchPage({ query }: { query: URLSearchParams }) {
             <button type="submit" className="primary"><SearchIcon />{t("search.go")}</button>
           </div>
         </div>
-        <div className="row wrap">
+        <div className="segmented scopes" role="group" aria-label={t("search.scope")}>
+          {SCOPES.map((s) => (
+            <button key={s} type="button" className={scope === s ? "active" : ""} aria-pressed={scope === s} onClick={() => pick(s)}>{t(`search.scope_${s}`)}</button>
+          ))}
+        </div>
+        {!passagesOnly && <div className="row wrap">
           {TYPES.map((ty) => (
             <label key={ty} className={`chip t-${ty} ${types.includes(ty) ? "on" : ""}`}>
               <input type="checkbox" checked={types.includes(ty)} onChange={() => toggleType(ty)} />
               {t(`type.${ty}`)}
             </label>
           ))}
-        </div>
+        </div>}
         <details className="disclosure inline" open={ADVANCED.some((k) => !!form[k])}>
           <summary>{t("search.more_filters")}</summary>
         <div className="row wrap">
@@ -84,6 +121,13 @@ export default function SearchPage({ query }: { query: URLSearchParams }) {
           <select value={form.edge_type ?? ""} onChange={(e) => set("edge_type", e.target.value)}>
             {ROLES.map((r) => <option key={r} value={r}>{r ? t(`edge.${r}`) : t("search.any_role")}</option>)}
           </select>
+          {!passagesOnly && (
+            <select value={form.logic_jump ?? ""} onChange={(e) => set("logic_jump", e.target.value)} aria-label={t("paper.logic_jump")}>
+              <option value="">{t("search.any_claim")}</option>
+              <option value="true">{t("search.with_jump")}</option>
+              <option value="false">{t("search.without_jump")}</option>
+            </select>
+          )}
         </div>
         </details>
       </form>
@@ -93,8 +137,9 @@ export default function SearchPage({ query }: { query: URLSearchParams }) {
           <span className="muted small">{countLabel}</span>
         </div>
       )}
+      {page?.index && q && <IndexNotes scope={scope} index={page.index} />}
       {page && (n
-        ? <ul className="hits">{items.map((h) => <HitRow key={h.id} h={h} />)}</ul>
+        ? <ul className="hits">{items.map((h) => (isPassage(h) ? <PassageRow key={h.result_key} h={h} /> : <HitRow key={h.result_key ?? h.id} h={h} />))}</ul>
         : q || browsing ? <EmptyState title={t("common.no_results")} hint={t("search.empty_hint")} /> : null)}
       {page?.has_more && (
         <div className="row">

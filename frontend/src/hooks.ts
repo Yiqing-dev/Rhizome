@@ -64,6 +64,29 @@ export function useJob(kind: string, onDone?: (j: JobView) => void, payload?: Re
   return { job, running: !!job && (job.status === "queued" || job.status === "running"), start };
 }
 
+/** The same for a job with a route of its own. A long run is split into jobs that name the next one. */
+export function useJobFrom(begin: () => Promise<JobView>, onDone?: () => void): {
+  job: JobView | null; running: boolean; error: unknown; start: () => Promise<void>;
+} {
+  const [job, setJob] = useState<JobView | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const timer = useRef(0);
+  const done = useRef(onDone);
+  done.current = onDone;
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const follow = useCallback((j: JobView) => {
+    setJob(j);
+    const next = j.status === "queued" || j.status === "running" ? j.id : (j.result?.next_job as number | undefined);
+    if (next) timer.current = window.setTimeout(() => api.job(next).then(follow).catch(setError), 1000);
+    else done.current?.();
+  }, []);
+  const start = async () => {
+    setError(null);
+    try { follow(await begin()); } catch (e) { setError(e); }
+  };
+  return { job, error, running: !!job && !error && (job.status === "queued" || job.status === "running" || !!job.result?.next_job), start };
+}
+
 /** The model downloads and rebuilds under way, whoever started them (a page reload picks them up
  * again). `wanted` holds the models being fetched, `ended` the last of these jobs to finish while
  * watching; `onChange` runs after each. Call `follow` after starting one. */

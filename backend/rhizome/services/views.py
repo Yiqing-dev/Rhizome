@@ -16,6 +16,9 @@ from sqlalchemy.orm import Session
 
 from .. import rawstore
 from ..db.models import ASSET_TYPES, Edge, Entity, EntityAlias, Extraction, ReviewItem, Work, utcnow
+from ..pipeline.evidence_index import has_index
+from .documents import documents_of
+from .evidence_search import statements
 from .recall import touch
 from .search import SOURCE_EDGE_TYPES, source_works, summarize, topic_subtree
 
@@ -98,8 +101,10 @@ def entity_card(s: Session, entity_id: int, touch_access: bool = True) -> dict[s
                 "reader": (ex.meta or {}).get("reader"),
             })
         card["exports"] = exports
+        card["documents"] = documents_of(s, e.key) if has_index(s) else []
     elif e.type == "claim":
         card["balance"] = claim_balance(s, e)
+        card["statements"] = statements(s, e)
     if touch_access:
         touch(s, e.key)
     return card

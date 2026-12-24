@@ -45,7 +45,7 @@ def due_cards(s: Session, limit: int = 20, now: datetime | None = None) -> list[
     room = max(0, st.review_daily_max - reviewed)
     if room == 0:
         return []
-    alive = _alive_cards()
+    alive = alive_cards()
     due = list(s.execute(select(ReviewCard).where(alive, ReviewCard.introduced_at.isnot(None), ReviewCard.due <= now)
                          .order_by(ReviewCard.priority.desc(), ReviewCard.due).limit(min(limit, room))).scalars())
     new_room = max(0, min(st.review_daily_new - introduced, room - len(due), limit - len(due)))
@@ -59,8 +59,8 @@ def due_cards(s: Session, limit: int = 20, now: datetime | None = None) -> list[
              "origin": c.origin, "new": c.introduced_at is None, "priority": c.priority} for c in due]
 
 
-def _alive_cards():
-    """Not suspended, and about an entity that still stands: not rejected, and (for an asset that
+def alive_cards():
+    """SQL condition: not suspended, and about an entity that still stands: not rejected, and (for an asset that
     came from papers) with at least one source edge that is not rejected. Decided at query time,
     so a rejection or a retraction takes the cards out at once."""
     from sqlalchemy import exists
@@ -85,7 +85,7 @@ def due_count(s: Session) -> int:
 def backlog_count(s: Session) -> int:
     now = utcnow()
     return s.execute(select(func.count()).select_from(ReviewCard).where(
-        _alive_cards(), or_(ReviewCard.introduced_at.is_(None), ReviewCard.due <= now))).scalar_one()
+        alive_cards(), or_(ReviewCard.introduced_at.is_(None), ReviewCard.due <= now))).scalar_one()
 
 
 def grade(s: Session, card_id: str, rating: int, now: datetime | None = None) -> dict[str, Any]:

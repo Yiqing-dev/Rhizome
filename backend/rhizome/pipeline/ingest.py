@@ -47,11 +47,13 @@ class IngestResult:
     replaced: list[int] = field(default_factory=list)  # exports retracted because replace=True
     rebuild_job: int | None = None
     repairable: list[str] = field(default_factory=list)  # fixes that would make a failed file valid
+    extraction_id: int | None = None  # the export this call stored, or the one it repeats
     pdf_attached: bool | None = None  # a re-sent export with its PDF: attached (True) or already had one (False)
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "ok": self.ok, "work_key": self.work_key, "work_id": self.work_id, "duplicate": self.duplicate,
+            "extraction_id": self.extraction_id,
             "problems": [p.__dict__ for p in self.problems], "report": self.report, "suspect": self.suspect,
             "new_entities": self.new_entities, "related": self.related,
             "repairs": self.repairs, "repairable": self.repairable,
@@ -162,12 +164,15 @@ def _ingest_text(s: Session, text: str, filename: str = "inline.yaml", pdf: byte
     if raw is not None and raw.kind == "rxf":
         e = g.by_key(raw.work_key) if raw.work_key else None  # follows human merges
         out = IngestResult(ok=True, duplicate=True, work_key=e.key if e else raw.work_key, work_id=e.id if e else None)
+        ex = next((x for x in s.execute(select(Extraction).where(Extraction.kind == "rxf", Extraction.work_key == raw.work_key))
+                   .scalars() if (x.input_hashes or [None])[0] == sha), None)
+        out.extraction_id = ex.id if ex is not None else None
         if pdf:  # the same export again, now with its PDF: attach it instead of dropping it
-            ex = next((x for x in s.execute(select(Extraction).where(Extraction.kind == "rxf")).scalars()
-                       if (x.input_hashes or [None])[0] == sha), None)
             if ex is not None and len(ex.input_hashes or []) == 1:
                 pdf_sha = rawstore.put(s, pdf, "pdf", Path(filename).with_suffix(".pdf").name, ex.work_key)
                 ex.input_hashes = [sha, pdf_sha]
+                if e is not None:
+                    _link_pdf(s, e, ex, pdf, filename)
                 if doc.depth == "deep":
                     w = s.get(Work, ex.work_key and (e.id if e else -1)) if e else None
                     if w is not None:
@@ -240,7 +245,7 @@ def _ingest_text(s: Session, text: str, filename: str = "inline.yaml", pdf: byte
     out.work = g.by_key(out.work.key) or out.work
     new = [e.key for e in s.execute(select(Entity).where(Entity.id > max_before)).scalars()]
     result = IngestResult(ok=True, work_key=out.work.key, work_id=out.work.id, suspect=suspect, new_entities=new,
-                          repairs=res.repairs)
+                          repairs=res.repairs, extraction_id=ex.id)
     earlier = list(s.execute(select(Extraction.id).where(
         Extraction.work_key == out.work.key, Extraction.kind == "rxf", Extraction.is_current,
         Extraction.id != ex.id).order_by(Extraction.id)).scalars())
@@ -255,6 +260,14 @@ def _ingest_text(s: Session, text: str, filename: str = "inline.yaml", pdf: byte
         result.rebuild_job = jobs.enqueue(s, "rebuild", {}).id
     elif earlier:
         result.existing_exports = earlier
+    from ..services.documents import mark_linked
+    from . import evidence_index
+
+    if evidence_index.note_first_paper(s, ex.id):
+        mark_linked(s)
+    evidence_index.refresh_work(g, out.work)  # searchable once this is committed
+    if pdf:
+        _link_pdf(s, out.work, ex, pdf, filename)
     if recall:
         from ..services.recall import related_to_work
 
@@ -263,6 +276,15 @@ def _ingest_text(s: Session, text: str, filename: str = "inline.yaml", pdf: byte
 
     jobs.maybe_agent_review(s)  # new topic or claim questions: the agent looks at them in the background
     return result
+
+
+def _link_pdf(s: Session, work: Entity, ex: Extraction, pdf: bytes, filename: str) -> None:
+    """The PDF as a document of the paper; its text is taken in later, in the background."""
+    from .. import jobs
+    from ..services import documents
+
+    documents.attach(s, work, pdf, role="main", name=Path(filename).with_suffix(".pdf").name, extraction=ex, created_at=ex.created_at)
+    jobs.enqueue(s, "index_documents", {})
 
 
 def attach_openalex(g: Graph, wkey: str, oa: dict, doi: str | None,
@@ -437,7 +459,11 @@ def recover_from_raw(s: Session) -> dict[str, Any]:
             failed += 1
             problems.append({"sha": sha, "error": (r.report or "")[:300]})
         s.commit()
-    return {"recovered": done, "already_present": skipped, "failed": failed, "problems": problems}
+    from ..services.documents import relink_from_raw
+
+    links = relink_from_raw(s)  # files attached after the export was taken in: reports, supplements
+    s.commit()
+    return {"recovered": done, "already_present": skipped, "failed": failed, "problems": problems, "documents": links}
 
 
 def _captures(s: Session) -> set[str]:

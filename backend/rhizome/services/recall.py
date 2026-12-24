@@ -22,7 +22,7 @@ from ..db.models import AccessLog, Edge, Entity, EntityAlias, ReviewItem, utcnow
 from ..ml import get_reranker
 from ..pipeline.graph import Graph, embed_texts, entity_text, knn
 from .questions import MAX_CHARS, shared_terms, split_questions
-from .search import RERANK_TOP, Filters, search, source_works
+from .search import MAX_EVIDENCE, RERANK_TOP, Filters, search, source_works
 
 ASSET_TYPES = ("dataset", "method", "idea", "claim")
 TAU_DAYS = 30.0
@@ -139,7 +139,7 @@ def recall(s: Session, context: str, limit: int | None = None, types: tuple[str,
     return out[:limit]
 
 
-PAIRS = 96  # question x asset pairs read by the reranker: about what one long text costs
+PAIRS = 96  # texts read by the reranker, over all questions: about what one long text costs
 MIN_CANDIDATES = 8
 PER_QUESTION = 3
 MAX_RESULTS = 20
@@ -147,26 +147,30 @@ MAX_SOURCES = 5
 MAX_UNREVIEWED = 2  # per claim: the model's guesses must not outnumber what you decided
 
 
-def recall_plan(s: Session, context: str, limit: int | None = None) -> dict[str, Any]:
+def recall_plan(s: Session, context: str, limit: int | None = None, scope: str = "assets") -> dict[str, Any]:
     """Recall for a pasted plan, paragraph or script: every question in it is searched on its own.
 
     ``questions`` are the parts that were searched, each with its number of results. Every result says
     which of them it answers and why (``matches``: the words in common, or none when only the meaning
-    is close), and what in the library speaks against it (``conflicts``)."""
+    is close), and what in the library speaks against it (``conflicts``). With a ``scope`` beyond the
+    assets, ``passages`` lists what reports, papers and supplements say, best first."""
     questions = split_questions(context or "")
     out: dict[str, Any] = {"questions": [], "results": [], "read": min(len(context or ""), MAX_CHARS)}
     if not questions:
         return out
     th = get_settings().thresholds
     total = max(1, limit) if limit else min(MAX_RESULTS, max(th.recall_limit, 2 * len(questions)))
-    each = max(MIN_CANDIDATES, min(RERANK_TOP, PAIRS // len(questions)))
+    # an asset is read by its own text, every second one also by its best piece of evidence
+    each = max(MIN_CANDIDATES, min(RERANK_TOP, PAIRS * 2 // 3 // len(questions)))
     embed_texts(s, questions, persist=False)  # in one batch; search finds them remembered
     f = Filters(types=ASSET_TYPES + ("work", "topic"), include_candidates=False)
     found: dict[int, dict[str, Any]] = {}
     relevance: list[dict[int, float]] = []  # per question
+    evidence: list[dict[int, list[dict[str, Any]]]] = []  # what a paper said that matches the question
     for q in questions:
         hits = {h["id"]: h for h in search(s, q, f, limit=each, rerank_top=each) if (h.get("relevance") or 0.0) >= th.recall_min}
         relevance.append({i: h["relevance"] for i, h in hits.items()})
+        evidence.append({i: h["matched_evidence"] for i, h in hits.items()})
         found.update(hits)
     ents = {e.id: e for e in s.execute(select(Entity).where(Entity.id.in_(found))).scalars()}
     days = days_since_seen(s, list(ents.values()))
@@ -192,21 +196,38 @@ def recall_plan(s: Session, context: str, limit: int | None = None) -> dict[str,
         matches = []
         for n, r in enumerate(relevance):
             if i in r:
-                shared = shared_terms(questions[n], entity_text(ents[i]) + "\n" + "\n".join(aliases[i]))
+                said = evidence[n].get(i) or []
+                shared = shared_terms(questions[n], "\n".join([entity_text(ents[i]), *aliases[i], *(v["snippet"] for v in said)]))
                 # found under another name: say which
                 other = None if not shared or shared_terms(questions[n], entity_text(ents[i])) else next(
                     (a for a in aliases[i] if shared_terms(questions[n], a)), None)
-                matches.append({"question": questions[n], "n": n, "relevance": round(r[i], 4), "shared": shared, "alias": other})
+                matches.append({"question": questions[n], "n": n, "relevance": round(r[i], 4), "shared": shared, "alias": other,
+                                "evidence": said[0]["chunk_key"] if said else None})
         matches.sort(key=lambda m: (-m["relevance"], m["n"]))
         sources = sorted(found[i]["sources"], key=lambda w: -(w["year"] or 0))
         out["results"].append(dict(
             found[i], relevance=round(best, 4), good=best >= th.recall_good, score=round(score(i, best), 4),
             forgetting=round(1.0 - math.exp(-days.get(i, 0.0) / TAU_DAYS), 4), seen_days=round(days.get(i, 0.0)),
-            matches=matches[:PER_QUESTION], sources=sources[:MAX_SOURCES], sources_total=len({w["work_id"] for w in sources}),
+            matches=matches[:PER_QUESTION],
+            matched_evidence=list({v["chunk_key"]: v for by in evidence for v in by.get(i, [])}.values())[:MAX_EVIDENCE],
+            sources=sources[:MAX_SOURCES], sources_total=len({w["work_id"] for w in sources}),
             conflicts=[dict(c, in_results=c["id"] in keep) for c in against.get(i, [])]))
     out["results"].sort(key=lambda h: -h["score"])
     out["questions"] = [{"text": q, "results": sum(i in r for i in keep)} for q, r in zip(questions, relevance)]
+    if scope != "assets":
+        out["passages"] = _passages(s, questions, {"all": "passages"}.get(scope, scope), total, th.recall_min)
+        if scope != "all":
+            out["results"] = []
     return out
+
+
+def _passages(s: Session, questions: list[str], scope: str, limit: int, least: float) -> list[dict[str, Any]]:
+    found: dict[str, dict[str, Any]] = {}
+    for n, q in enumerate(questions):
+        for h in search(s, q, Filters(types=("work",), scope=scope), limit=limit, rerank_top=max(MIN_CANDIDATES, PAIRS // 3 // len(questions))):
+            if (h["relevance"] or 0.0) >= least and (h["result_key"] not in found or h["relevance"] > found[h["result_key"]]["relevance"]):
+                found[h["result_key"]] = dict(h, n=n)
+    return sorted(found.values(), key=lambda h: (-h["relevance"], h["result_key"]))[:limit]
 
 
 def _conflicts(s: Session, claims: list[Entity]) -> dict[int, list[dict[str, Any]]]:

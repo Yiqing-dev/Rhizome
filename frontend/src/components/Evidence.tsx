@@ -7,6 +7,7 @@ import { api, errorText, type BalancePaper, type Card, type Disagreement, type S
 import { href } from "../router";
 import { EntityLink } from "./common";
 import { useTip } from "./Tip";
+import { Verification } from "./SourceExcerpt";
 import { showToast } from "./Toast";
 
 type Tip = ReturnType<typeof useTip>;
@@ -58,22 +59,37 @@ function ByYear({ pro, con }: { pro: BalancePaper[]; con: BalancePaper[] }) {
   );
 }
 
+/** Every place in the paper that makes the claim, each with its own limits; the link itself holds only one. */
+function placesOf(p: BalancePaper, card: Card, stance: "supports" | "contradicts") {
+  const own = (card.statements ?? []).filter((v) => v.work_id === p.work_id && v.stance === stance);
+  return own.length ? own.map((v) => ({ key: v.chunk_key ?? v.item_path ?? "", evidence: v.evidence, evidence_type: v.evidence_type,
+    boundary: v.boundary, logic_jump: v.logic_jump, v }))
+    : [{ key: "edge", evidence: p.evidence, evidence_type: p.evidence_type, boundary: p.boundary, logic_jump: p.logic_jump, v: null }];
+}
+
 function PaperRow({ p, card, stance, onChanged }: { p: BalancePaper; card: Card; stance: "supports" | "contradicts"; onChanged: () => void }) {
   const { t } = useTranslation();
   return (
     <li className={`statement ${p.status === "rejected" ? "rejected" : ""}`}>
       <span><i className={`ev s-${p.strength ?? "none"}`} aria-hidden /> <b>{p.year ?? "—"}</b> <a href={href(`entity/${p.work_id}`)}>{p.paper}</a></span>
+      {placesOf(p, card, stance).map((x, i) => (
+        <div key={x.key} className="place">
+          <span className="tags small">
+            {x.evidence && <span className="evidence">{x.evidence}</span>}
+            {(x.evidence_type || (i === 0 && p.strength)) && (
+              <span className="pill">{[x.evidence_type && t(`evidence.${x.evidence_type}`), i === 0 && p.strength && t(`strength.${p.strength}`)].filter(Boolean).join(" · ")}</span>
+            )}
+            {x.logic_jump && <span className="pill warn">{t("paper.logic_jump")}</span>}
+            {x.v && <Verification v={x.v.verification} />}
+          </span>
+          {x.boundary && <span className="small"><span className="muted">{t("review.limits")}:</span> {x.boundary}</span>}
+        </div>
+      ))}
       <span className="tags small">
-        {p.evidence && <span className="evidence">{p.evidence}</span>}
-        {(p.evidence_type || p.strength) && (
-          <span className="pill">{[p.evidence_type && t(`evidence.${p.evidence_type}`), p.strength && t(`strength.${p.strength}`)].filter(Boolean).join(" · ")}</span>
-        )}
-        {p.logic_jump && <span className="pill warn">{t("paper.logic_jump")}</span>}
         {/* a paper that states the opposing claim is linked by your decision, not by a guess */}
         {p.inferred && !p.states && <span className="pill">{t("review.inferred")}</span>}
         {p.status === "rejected" && <span className="pill">{t("status.rejected")}</span>}
       </span>
-      {p.boundary && <span className="small"><span className="muted">{t("review.limits")}:</span> {p.boundary}</span>}
       <EdgeActions src={p.work_key} dst={card.key} type={stance} status={p.status} onChanged={onChanged} />
     </li>
   );

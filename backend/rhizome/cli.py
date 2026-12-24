@@ -67,7 +67,7 @@ def main(ctx: typer.Context, data_dir: Optional[Path] = typer.Option(None, envva
 # Commands that change the library or need it to be the real one: refused in snapshot mode.
 WRITE_COMMANDS = frozenset({"serve", "mcp", "watch", "ingest", "decide", "undo", "retract", "reject", "rename", "alias",
                             "merge", "topic", "rebuild", "nightly", "enrich", "snapshot", "sync", "data-dir",
-                            "backups", "restore", "backup", "review", "gc", "edit", "recover"})
+                            "backups", "restore", "backup", "review", "gc", "edit", "recover", "attach", "reindex"})
 
 
 def _require_writable() -> None:
@@ -127,7 +127,34 @@ def _clip(text: str, width: int) -> str:
     return "".join(out)
 
 
+def _where(v: dict[str, Any]) -> str:
+    """Where a piece of evidence stands: 'p. 4, § Methods' · 'l. 12-18' · 'Fig. 3B'."""
+    at = v.get("locator") or {}
+    parts = [v.get("evidence")]
+    if at.get("pages"):
+        a, b = at["pages"][0], at["pages"][-1]
+        parts.append(f"p. {a}" + (f"-{b}" if b != a else ""))
+    for unit, name in (("lines", "l."), ("rows", "r.")):
+        if at.get(unit):
+            a, b = at[unit]
+            parts.append(f"{name} {a}" + (f"-{b}" if b != a else ""))
+    if at.get("heading"):
+        parts.append("§ " + _clip(at["heading"][-1], 40))
+    return ", ".join(p for p in parts if p) or v.get("item_path") or ""
+
+
+def _evidence_line(v: dict[str, Any]) -> str:
+    text = _clip(" ".join((v.get("statement") or v["snippet"]).split()), 100)
+    limits = f"  [{_clip(v['boundary'], 80)}]" if v.get("boundary") else ""
+    jump = "  ⚠ " + _("cli.logic_jump") if v.get("logic_jump") else ""
+    against = "  ✗ " + _("cli.against") if v.get("stance") == "contradicts" else ""
+    return f"        “{text}” — {_clip(v['title'], 50)}, {_where(v)}{limits}{against}{jump}"
+
+
 def _hit_line(h: dict[str, Any]) -> str:
+    if h.get("kind") == "passage":
+        return (f"[{h['source_kind']:<10}] {_clip(h['title'], 60)} · {h.get('file') or ''} · {_where(h)}\n"
+                f"        “{_clip(' '.join(h['snippet'].split()), 200)}”  ({h['chunk_key'][:12]}…)")
     src = h.get("sources") or []
     where = f"  ← {_clip(src[0]['title'], 60)}" + (f" ({src[0]['evidence']})" if src[0].get("evidence") else "") if src else ""
     return f"[{h['id']:>5}] {h['type']:<8} {_clip(h['name'], 90)}{where}"
@@ -285,16 +312,113 @@ def search(q: str, type: Optional[str] = typer.Option(None, "--type", "-t", help
            organism: Optional[str] = None, modality: Optional[str] = None,
            year_min: Optional[int] = None, year_max: Optional[int] = None,
            edge_type: Optional[str] = typer.Option(None, help="e.g. proposes, produces, evaluates"),
+           scope: str = typer.Option("assets", help="assets (with what each paper says about them), reports, source or all"),
+           logic_jump: Optional[bool] = typer.Option(None, "--logic-jump/--no-logic-jump",
+                                                     help="only claims stated with (without) a logic jump"),
            limit: int = 20, offset: int = 0) -> None:
-    """Hybrid search over assets."""
-    hits = _client(create=False).search(q, types=type, organism=organism, modality=modality, year_min=year_min,
-                                        year_max=year_max, edge_type=edge_type, limit=limit, offset=offset)
+    """Hybrid search over assets, the evidence behind them, reports and full texts."""
+    from .pipeline.evidence_index import PUBLIC_SCOPES
+
+    if scope not in PUBLIC_SCOPES:
+        raise typer.BadParameter(", ".join(PUBLIC_SCOPES), param_hint="--scope")
+    c = _client(create=False)
+    more = {} if scope == "assets" else {"scope": scope}
+    if logic_jump is not None:
+        more["logic_jump"] = logic_jump
+    hits = c.search(q, types=type, organism=organism, modality=modality, year_min=year_min,
+                    year_max=year_max, edge_type=edge_type, limit=limit, offset=offset, **more)
     if _out(hits):
         return
     if not hits:
         typer.echo(_("cli.no_results"))
     for h in hits:
         typer.echo(_hit_line(h))
+        for v in (h.get("matched_evidence") or [])[:2]:
+            typer.echo(_evidence_line(v))
+    _index_hint(c, scope)
+
+
+def _index_hint(c, scope: str) -> None:
+    """Say why something may be missing: files not read yet, or full texts that are not in a snapshot."""
+    import httpx
+
+    try:
+        st = c.index_status() or {}
+    except httpx.HTTPError:  # an app from before 0.1.23
+        return
+    docs = [x for by in (st.get("documents") or {}).values() for x in by.items()]
+    if scope != "assets" and any(name == "not_synced" for name, _n in docs):
+        typer.secho(_("cli.not_synced"), fg="yellow", err=True)
+    elif scope != "assets" and not docs:
+        typer.secho(_("cli.only_rxf"), fg="yellow", err=True)
+    elif st.get("records") == "partial" or (scope != "assets" and any(name == "pending" for name, _n in docs)):
+        typer.secho(_("cli.index_partial"), fg="yellow", err=True)
+
+
+@app.command()
+def excerpt(chunk_key: str, around: int = typer.Option(1, min=0, max=3, help="Passages before and after")) -> None:
+    """One passage or statement in full, by the key a search hit carries, with its neighbours."""
+    out = _client(create=False).excerpt(chunk_key, around)
+    if out is None:
+        typer.echo(_("api.not_found"))
+        raise typer.Exit(1)
+    if _out(out):
+        return
+    typer.secho(f"{out['title']} · {out.get('file') or out['source_kind']} · {_where(out)}", bold=True)
+    for p in out["before"]:
+        typer.secho(p["text"] + "\n", dim=True)
+    typer.echo(out["text"])
+    for p in out["after"]:
+        typer.secho("\n" + p["text"], dim=True)
+
+
+@app.command()
+def attach(work: str, files: list[Path] = typer.Argument(..., exists=True, dir_okay=False),
+           role: str = typer.Option("supplement", help="supplement, report or main (the paper's PDF)"),
+           doc: Optional[str] = typer.Option(None, help="Short name for one file, e.g. si1")) -> None:
+    """Add files to a paper the library has (id, key or DOI): supplements, a reading report, its PDF.
+    They are kept in raw/ and indexed for search on this computer."""
+    _require_writable()
+    out = _client().attach(work, [(p.name, p.read_bytes()) for p in files], role, doc)
+    if out.get("ok") is False:
+        err = out.get("error")
+        code = err.get("code") if isinstance(err, dict) else None
+        typer.secho((f"{err['file']}: " if code and err.get("file") else "") + (_(f"doc.{code}") if code else str(err)), fg="red", err=True)
+        raise typer.Exit(1)
+    if _out(out):
+        return
+    for d in out["documents"]:
+        why = (d["detail"] or {}).get("reason")
+        typer.echo(f"  {d['role']:<11} {d['doc']:<10} {_clip(d['name'], 60)}  {d['status']}" + (f" ({_('doc.' + why)})" if why else ""))
+
+
+@app.command()
+def reindex(scope: str = typer.Option("missing", help="missing: what the index lacks; all: read everything again"),
+            work: Optional[str] = typer.Option(None, help="Only this paper (id, key or DOI)"),
+            wait: bool = typer.Option(True, "--wait/--no-wait", help="Wait until it is done")) -> None:
+    """Bring the evidence and full-text index up to date. Runs on this computer; can be stopped and
+    run again: it goes on where it was."""
+    _require_writable()
+    if scope not in ("missing", "all"):
+        raise typer.BadParameter("missing, all", param_hint="--scope")
+    j = _client().reindex(scope, work, wait)
+    if j.get("ok") is False:
+        typer.secho(_("api.not_found"), fg="red", err=True)
+        raise typer.Exit(1)
+    if j.get("status") == "failed":
+        typer.secho(j.get("error") or "failed", fg="red", err=True)
+        raise typer.Exit(1)
+    if _out(j):
+        return
+    r = j.get("result") or {}
+    if not r:
+        typer.echo(_("cli.reindex_queued", id=j["id"]))
+        return
+    files = r.get("files") or {}
+    typer.echo(_("cli.reindex_done", papers=r.get("records_papers", 0), files=sum(files.values()), vectors=r.get("vectors", 0)))
+    for st, n in files.items():
+        if st != "ready":
+            typer.secho(f"  {n} × {st}", fg="yellow")
 
 
 @app.command()
@@ -361,6 +485,8 @@ def recall(text: Optional[str] = typer.Argument(None), from_file: Optional[Path]
                 typer.echo("  " + _("cli.recall_above" if q["results"] else "cli.no_results"))
         for h in mine:
             typer.echo(_hit_line(h))
+            for v in (h.get("matched_evidence") or [])[:1]:
+                typer.echo(_evidence_line(v))
             for x in h.get("conflicts") or []:
                 key = "cli.recall_unreviewed" if x["status"] == "unreviewed" else "cli.recall_conflict"
                 what = x["name"] or (x["papers"][0]["title"] if x["papers"] else "")

@@ -283,20 +283,21 @@ def _read(s: Session, pdf: bytes, filename: str, source: dict[str, Any], *, forc
     if not out.ok:
         return {"status": "invalid", "paper": ident, "report": report, "rxf": yaml_text, "errors": out.report,
                 "usage": usage.to_dict(), "model": model}
-    _attach_report(s, out.work_key, slug, report, model, usage)
+    _attach_report(s, out.extraction_id, slug, report, model, usage)
     return {"status": "done", "paper": ident, "ingest": out.to_dict(), "work": {"id": out.work_id, "key": out.work_key},
             "usage": usage.to_dict(), "model": model}
 
 
-def _attach_report(s: Session, work_key: str | None, slug: str, report: str, model: str, usage: _Usage) -> None:
-    from .. import rawstore
+def _attach_report(s: Session, extraction_id: int | None, slug: str, report: str, model: str, usage: _Usage) -> None:
+    """Keep the report with the export it was written for (not with whichever is newest)."""
+    from ..pipeline.graph import Graph
+    from ..services import documents
 
-    if not work_key:
+    ex = s.get(Extraction, extraction_id) if extraction_id is not None else None
+    work = Graph(s).by_key(ex.work_key) if ex is not None and ex.work_key else None
+    if ex is None or work is None:
         return
-    ex = s.execute(select(Extraction).where(Extraction.work_key == work_key, Extraction.kind == "rxf", Extraction.is_current)
-                   .order_by(Extraction.id.desc())).scalars().first()
-    if ex is None:
-        return
-    sha = rawstore.put(s, report.encode("utf-8"), "report", f"{slug}.md", work_key)
-    ex.meta = {**(ex.meta or {}), "report_sha": sha,
+    link = documents.attach(s, work, report.encode("utf-8"), role="report", name=f"{slug}.md", extraction=ex)
+    documents.index_link(s, link)
+    ex.meta = {**(ex.meta or {}), "report_sha": link.raw_sha,
                "reader": {"model": model, "prompt_version": PROMPT_VERSION, "usage": usage.to_dict(), "at": time.strftime("%Y-%m-%dT%H:%M:%S")}}

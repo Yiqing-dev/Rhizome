@@ -4,6 +4,84 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Language: en\n"
 
+msgid "api.job_dedicated"
+msgstr "Jobs of the kind {kind} are started from their own page or command."
+
+msgid "cli.against"
+msgstr "argues against it"
+
+msgid "cli.index_partial"
+msgstr "The index is not complete yet, so something may be missing: the app finishes it in the background, or run rhz reindex."
+
+msgid "cli.logic_jump"
+msgstr "logic jump"
+
+msgid "cli.not_synced"
+msgstr "This snapshot has no reports or full texts: they stay on the computer that holds the library. Search them there."
+
+msgid "cli.only_rxf"
+msgstr "The library only has exports so far: no report, PDF or supplement is attached (rhz attach)."
+
+msgid "cli.reindex_done"
+msgstr "Index up to date: {papers} papers gone through, {files} files read, {vectors} vectors added."
+
+msgid "cli.reindex_queued"
+msgstr "Queued as job {id}."
+
+msgid "doc.bad_doc"
+msgstr "The short name may have letters, digits, - and _ (32 at most)."
+
+msgid "doc.bad_role"
+msgstr "The role must be supplement, report or main."
+
+msgid "doc.doc_for_one"
+msgstr "A short name can only be given for one file at a time."
+
+msgid "doc.doc_taken"
+msgstr "This paper already has a file with that short name."
+
+msgid "doc.empty"
+msgstr "The file is empty or has no text."
+
+msgid "doc.encrypted"
+msgstr "The PDF is protected by a password."
+
+msgid "doc.failed"
+msgstr "Reading it failed; it is tried again next time."
+
+msgid "doc.file_missing"
+msgstr "The stored file is missing."
+
+msgid "doc.format"
+msgstr "This format cannot be read; the file is kept."
+
+msgid "doc.is_the_paper"
+msgstr "This is the paper's own PDF, not a supplement."
+
+msgid "doc.main_not_pdf"
+msgstr "The paper itself must be a PDF."
+
+msgid "doc.needs_ocr"
+msgstr "The pages are images without text; they are kept but cannot be searched."
+
+msgid "doc.no_files"
+msgstr "No file was given."
+
+msgid "doc.no_paper"
+msgstr "No such paper in the library."
+
+msgid "doc.not_a_paper"
+msgstr "Files can only be attached to papers."
+
+msgid "doc.not_text"
+msgstr "The text could not be read (unknown encoding)."
+
+msgid "doc.too_large"
+msgstr "The file is too large."
+
+msgid "doc.unreadable"
+msgstr "The file is damaged or cannot be read."
+
 msgid "rxf.yaml_error"
 msgstr "YAML could not be parsed: {detail}"
 

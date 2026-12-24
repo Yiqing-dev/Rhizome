@@ -800,6 +800,9 @@ class Graph:
 
         for card in self.s.execute(select(ReviewCard).where(ReviewCard.entity_key == src.key)).scalars().all():
             rekey_card(self.s, card, into.key)
+        from .evidence_index import follow_merge
+
+        follow_merge(self.s, src, into)
         acc = self.s.get(AccessLog, src.key)
         if acc is not None:
             if self.s.get(AccessLog, into.key) is None:

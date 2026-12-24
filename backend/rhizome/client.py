@@ -28,7 +28,13 @@ class Client(Protocol):
     def related(self, entity_id: int) -> list[dict[str, Any]]: ...
     def neighbors(self, entity_id: int, hops: int = 1) -> dict[str, Any]: ...
     def recall(self, text: str, limit: int | None = None) -> list[dict[str, Any]]: ...
-    def recall_plan(self, text: str, limit: int | None = None) -> dict[str, Any]: ...
+    def recall_plan(self, text: str, limit: int | None = None, scope: str = "assets") -> dict[str, Any]: ...
+    def excerpt(self, chunk_key: str, around: int = 1) -> dict[str, Any] | None: ...
+    def documents(self, work: str | int) -> dict[str, Any] | None: ...
+    def attach(self, work: str | int, files: list[tuple[str, bytes]], role: str = "supplement",
+               doc: str | None = None) -> dict[str, Any]: ...
+    def reindex(self, scope: str = "missing", work: str | int | None = None, wait: bool = True) -> dict[str, Any]: ...
+    def index_status(self) -> dict[str, Any]: ...
     def recall_code(self, source: str, limit: int | None = None) -> dict[str, Any]: ...
     def data(self, accession: str) -> dict[str, Any] | None: ...
     def queue(self, kind: str | None = None, limit: int = 20, offset: int = 0) -> dict[str, Any]: ...
@@ -95,9 +101,43 @@ class HttpClient:
     def recall(self, text, limit=None):
         return self.recall_plan(text, limit)["results"]
 
-    def recall_plan(self, text, limit=None):
+    def recall_plan(self, text, limit=None, scope="assets"):
         # a server older than 0.1.22 searches the text as one question and names none
-        return {"questions": [], **self._post("/recall", {"text": text, "limit": limit})}
+        return {"questions": [], **self._post("/recall", {"text": text, "limit": limit, **({} if scope == "assets" else {"scope": scope})})}
+
+    def excerpt(self, chunk_key, around=1):
+        return self._get(f"/chunks/{chunk_key}", around=around)
+
+    def _work_id(self, work):
+        if isinstance(work, int) or str(work).isdigit():
+            return int(work)
+        card = self.get_by_key(work, touch=False)
+        return card["id"] if card else None
+
+    def documents(self, work):
+        i = self._work_id(work)
+        return self._get(f"/entity/{i}/documents") if i is not None else None
+
+    def attach(self, work, files, role="supplement", doc=None):
+        i = self._work_id(work)
+        if i is None:
+            return {"ok": False, "error": {"code": "no_paper"}}
+        r = self._c.post(f"/entity/{i}/documents", files=[("files", (name, data)) for name, data in files],
+                         data={"role": role, **({"doc": doc} if doc else {})})
+        if r.status_code in (404, 409, 422):
+            return {"ok": False, "error": r.json().get("detail")}
+        r.raise_for_status()
+        return r.json()
+
+    def reindex(self, scope="missing", work=None, wait=True):
+        i = self._work_id(work) if work is not None else None
+        if work is not None and i is None:
+            return {"ok": False, "error": {"code": "no_paper"}}
+        j = self._post("/index/rebuild", {"scope": scope, "work_id": i})
+        return self._follow(j) if wait and "id" in j else j
+
+    def index_status(self):
+        return self._get("/index/status")
 
     def recall_code(self, source, limit=None):
         return self._post("/recall/code", {"text": source, "limit": limit})
@@ -155,13 +195,21 @@ class HttpClient:
 
     def run_job(self, kind, payload=None, wait=True, poll=1.0):
         """Queue on the running app's worker (never a second writer next to it) and follow it."""
+        j = self._post("/jobs", {"kind": kind, "payload": payload or {}})
+        return self._follow(j, poll) if wait else j
+
+    def _follow(self, j, poll=1.0):
+        """Until the job is done, and the ones it handed the rest of its work to."""
         import time
 
-        j = self._post("/jobs", {"kind": kind, "payload": payload or {}})
-        while wait and j.get("status") in ("queued", "running"):
-            time.sleep(poll)
-            j = self._get(f"/jobs/{j['id']}")
-        return j
+        while True:
+            while j.get("status") in ("queued", "running"):
+                time.sleep(poll)
+                j = self._get(f"/jobs/{j['id']}")
+            after = (j.get("result") or {}).get("next_job")
+            if not after:
+                return j
+            j = self._get(f"/jobs/{after}")
 
     def patch_settings(self, patch):
         r = self._c.patch("/settings", json=patch)
@@ -265,11 +313,65 @@ class LocalClient:
     def recall(self, text, limit=None):
         return self.recall_plan(text, limit)["results"]
 
-    def recall_plan(self, text, limit=None):
+    def recall_plan(self, text, limit=None, scope="assets"):
         from .services.recall import recall_plan
 
         with self._s() as s:
-            return recall_plan(s, text, limit)
+            return recall_plan(s, text, limit, scope)
+
+    def excerpt(self, chunk_key, around=1):
+        from .services.document_search import excerpt
+
+        with self._s() as s:
+            return excerpt(s, chunk_key, around)
+
+    @staticmethod
+    def _work(s, work):
+        from .pipeline.graph import Graph
+
+        g = Graph(s)
+        e = g.by_id(int(work)) if isinstance(work, int) or str(work).isdigit() else g.resolve_ref(work)
+        return e if e is not None and e.type == "work" and e.status != "rejected" else None
+
+    def documents(self, work):
+        from .services.documents import documents_of
+
+        with self._s() as s:
+            e = self._work(s, work)
+            return {"documents": documents_of(s, e.key)} if e is not None else None
+
+    def attach(self, work, files, role="supplement", doc=None):
+        self._rw()
+        from .services.documents import DocumentError, attach_files, documents_of, index_all
+
+        with self._s() as s:
+            e = self._work(s, work)
+            if e is None:
+                return {"ok": False, "error": {"code": "no_paper"}}
+            try:
+                made = attach_files(s, e, files, role, doc)
+            except DocumentError as err:
+                s.rollback()
+                return {"ok": False, "error": {"code": err.code, "file": err.file}}
+            s.commit()
+            index_all(s, only=made)
+            return {"ok": True, "documents": documents_of(s, e.key), "attached": made, "job": None}
+
+    def reindex(self, scope="missing", work=None, wait=True):
+        key = None
+        if work is not None:
+            with self._s() as s:
+                e = self._work(s, work)
+                if e is None:
+                    return {"ok": False, "error": {"code": "no_paper"}}
+                key = e.key
+        return self.run_job("index_documents", {"scope": scope, **({"work": key} if key else {})}, wait=wait)
+
+    def index_status(self):
+        from .services.evidence_search import status
+
+        with self._s() as s:
+            return status(s)
 
     def recall_code(self, source, limit=None):
         from .services.recall import context_from_code, recall_plan
@@ -420,8 +522,12 @@ class LocalClient:
 
         with self._s() as s:
             jid = jobs.enqueue(s, kind, payload).id
-        if wait:
-            jobs.run_job(jid)
+        while wait:
+            j = jobs.run_job(jid)
+            after = (j.result or {}).get("next_job") if j is not None else None
+            if not after:
+                break
+            jid = after
         with self._s() as s:
             return jobs.job_view(s.get(Job, jid))
 

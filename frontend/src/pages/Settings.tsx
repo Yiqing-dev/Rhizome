@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, errorText, ApiError } from "../api";
 import { Loading } from "../components/common";
+import { IndexSettings } from "../components/IndexSettings";
 import { ModelSettings } from "../components/ModelSettings";
 import { useLoad } from "../hooks";
 import { backendLang, fmtDate, setLanguage } from "../i18n";
@@ -347,6 +348,7 @@ export default function SettingsPage() {
             </div>
           </section>
           <ModelSettings s={s} si={si} patch={patch} reload={() => { st.reload(); sys.reload(); }} />
+          <IndexSettings />
           <section className="panel">
             <h2>{t("settings.review")}</h2>
             <div className="form-grid">

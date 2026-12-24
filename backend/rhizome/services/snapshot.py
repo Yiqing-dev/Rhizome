@@ -25,11 +25,15 @@ from .. import __version__
 from ..config import RemoteTarget, Settings
 from ..db.models import Base
 from ..db.session import copy_sqlite, get_engine, head_revision, is_sqlite
+from ..pipeline import evidence_index
 from ..pipeline.graph import FTS_DDL, rebuild_fts
 
 log = logging.getLogger(__name__)
 META_KEY = "snapshot_meta"
 STALE_AFTER = timedelta(days=7)
+# Never in a snapshot: what only the app needs, and what may hold a file's text or a path here.
+LEFT_OUT = ("vector_cache", "access_log", "job")
+LEFT_OUT_KV = ("job:%", "import:%", "wanted_models", "chunk_version")
 
 
 def make_snapshot(settings: Settings, dst: Path) -> Path:
@@ -43,13 +47,20 @@ def make_snapshot(settings: Settings, dst: Path) -> Path:
         Base.metadata.create_all(out)
         with engine.connect() as src, out.begin() as tgt:
             for table in Base.metadata.sorted_tables:
-                rows = [dict(r._mapping) for r in src.execute(select(table))]
-                if rows:
-                    tgt.execute(insert(table), rows)
+                if table.name in LEFT_OUT:
+                    continue
+                q = select(table)
+                if table.name == "document_chunk":
+                    q = q.where(table.c.source_kind.notin_(evidence_index.PASSAGES))
+                rows = src.execution_options(stream_results=True).execute(q)
+                while part := rows.fetchmany(1000):
+                    tgt.execute(insert(table), [dict(r._mapping) for r in part])
             tgt.execute(text(FTS_DDL))
+            evidence_index.create_fts(tgt)
         # FTS rows: the same text the app indexes
         with out.begin() as tgt:
             rebuild_fts(tgt)
+            evidence_index.rebuild_fts(tgt)
             tgt.execute(text("create table if not exists alembic_version (version_num varchar(32) primary key)"))
         out.dispose()
     _finish_snapshot(dst, head_revision(engine))
@@ -58,19 +69,35 @@ def make_snapshot(settings: Settings, dst: Path) -> Path:
 
 def _finish_snapshot(path: Path, head: str | None) -> None:
     """Strip what the remote never needs (the query/text vector cache, vectors of other models,
-    view history, job rows), stamp when/by what the snapshot was made, compact it and leave it as
-    a plain rollback-journal file. A snapshot is a fraction of the live file's size."""
+    view history, job rows) and what stays on this computer: the text of reports, papers and
+    supplements, with its vectors and index. What each paper is recorded to say (statements with
+    their limits, issues, cards) goes along. Stamp when/by what the snapshot was made, compact it and
+    leave it as a plain rollback-journal file. A snapshot is a fraction of the live file's size."""
     meta = {"created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "version": __version__,
             "head": head}
     with closing(sqlite3.connect(str(path))) as c:
-        c.execute("delete from vector_cache")
+        c.execute("PRAGMA secure_delete=ON")
+        have = {r[0] for r in c.execute("select name from sqlite_master where type='table'")}
         row = c.execute("select v from kv where k = 'embedding_model'").fetchone()
         model = (json.loads(row[0]) or {}).get("model") if row else None
         if model:
             c.execute("delete from embedding where model != ?", (model,))
-        for table in ("access_log", "job"):
-            if c.execute("select 1 from sqlite_master where type='table' and name=?", (table,)).fetchone():
+        for table in LEFT_OUT:
+            if table in have:
                 c.execute(f"delete from {table}")  # noqa: S608 - table name from a fixed list
+        for like in LEFT_OUT_KV:
+            c.execute("delete from kv where k like ?", (like,))
+        if "document_chunk" in have:
+            marks = ",".join("?" * len(evidence_index.PASSAGES))
+            c.execute(f"delete from document_chunk where source_kind in ({marks})", evidence_index.PASSAGES)  # noqa: S608
+            c.execute("delete from chunk_embedding where chunk_key not in (select chunk_key from document_chunk) or model != ?",
+                      (model or "",))
+            c.execute("update document_link set status = 'not_synced', detail = '{}' where status != 'missing'")
+            if "chunk_fts" in have:  # its index holds the words of the deleted rows: build it anew
+                c.execute("drop table chunk_fts")
+                c.execute(evidence_index.FTS_DDL)
+                c.execute("insert into chunk_fts(chunk_fts) values ('rebuild')")
+            meta["documents"] = c.execute("select count(*) from document_link where active").fetchone()[0]
         c.execute("insert or replace into kv (k, v) values (?, ?)", (META_KEY, json.dumps(meta)))
         c.commit()
         c.execute("PRAGMA journal_mode=DELETE")

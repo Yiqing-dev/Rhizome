@@ -1,16 +1,22 @@
 # SPDX-License-Identifier: Apache-2.0
 """Hybrid asset-level search: vector kNN + keyword (FTS5 trigram / ILIKE) fused with RRF,
-filtered, then the top 50 reranked. Every hit carries its source papers and evidence."""
+filtered, then the top 50 reranked. Every hit carries its source papers and evidence.
+
+Both channels run twice: over the entities, and over what each paper said about them
+(services/evidence_search.py). A record leads to the asset it is about, which then carries it in
+``matched_evidence``: a condition only one paper states finds the claim, and shows which paper.
+Passages of reports and papers are results of their own (``scope``)."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Iterable
 
 from sqlalchemy import case, func, literal, or_, select, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
+from ..config import get_settings
 from ..db.models import Edge, Entity, EntityAlias, Work
 from ..db.session import fts_unavailable, has_fts
 from ..ml import get_reranker
@@ -34,6 +40,8 @@ class Filters:
     tier: int | None = None
     topic: int | None = None  # topic entity id; its is_a subtree is included
     include_candidates: bool = True
+    scope: str = "assets"  # assets | reports | source | all
+    logic_jump: bool | None = None  # only claims a paper states with (True) or without (False) a logic jump
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -171,43 +179,190 @@ def apply_filters(s: Session, ids: list[int], f: Filters) -> list[int]:
     return keep
 
 
+RERANK_EVIDENCE = 25  # of the reranked results, how many are also read by their best piece of evidence
+MAX_EVIDENCE = 5  # shown per result
+
+
+def _bounded(f: Filters) -> bool:
+    return any(v is not None for v in (f.organism, f.modality, f.year_min, f.year_max, f.tier, f.topic))
+
+
 def search(s: Session, q: str, f: Filters | None = None, limit: int = 20, offset: int = 0,
            rerank: bool = True, rerank_top: int = RERANK_TOP) -> list[dict[str, Any]]:
+    from ..pipeline.evidence_index import SCOPES
+    from . import evidence_search as ev
+
     f = f or Filters()
     q = q.strip()
     if not q:
         return browse(s, f, limit, offset)
     qvec = embed_texts(s, [q], persist=False)[0]
-    vec_hits = [i for i, _ in knn(s, qvec, types=f.types, k=200)]
-    kw_hits = keyword_ids(s, q, f.types, k=200)
-    fused: dict[int, float] = {}
-    for ranked in (vec_hits, kw_hits):
-        for r, i in enumerate(ranked):
-            fused[i] = fused.get(i, 0.0) + 1.0 / (RRF_K + r + 1)
-    order = sorted(fused, key=lambda i: -fused[i])
-    order = apply_filters(s, order, f)
-    ents = {e.id: e for e in s.execute(select(Entity).where(Entity.id.in_(order[:max(rerank_top, offset + limit)])))
-            .scalars()}
-    head = [i for i in order if i in ents]
-    scores = {i: fused[i] for i in order}
-    relevance: dict[int, float] = {}
+    kinds = SCOPES[f.scope]
+    terms = ev.terms_of(q)
+    fused: dict[int, float] = {}  # entity id -> score
+    evidence: dict[int, list[ev.Found]] = {}
+    if f.scope in ("assets", "all"):
+        vec_hits = [i for i, _ in knn(s, qvec, types=f.types, k=200)]
+        kw_hits = keyword_ids(s, q, f.types, k=200)
+        for ranked in (vec_hits, kw_hits):
+            for r, i in enumerate(ranked):
+                fused[i] = fused.get(i, 0.0) + 1.0 / (RRF_K + r + 1)
+        if f.edge_type is None or f.edge_type in SOURCE_EDGE_TYPES:
+            for x in ev.find(s, q, qvec, [k for k in kinds if k not in ev.PASSAGES], f):
+                if x.entity_id not in evidence:  # its best piece of evidence counts, not how many it has
+                    fused[x.entity_id] = fused.get(x.entity_id, 0.0) + x.fused
+                evidence.setdefault(x.entity_id, []).append(x)
+    names = dict(s.execute(select(Entity.id, Entity.key).where(Entity.id.in_(fused))).all())
+    order = apply_filters(s, sorted((i for i in fused if i in names), key=lambda i: (-fused[i], names[i])), f)
+    if f.logic_jump is not None:
+        jumps = _with_jump(s, order, f)
+        order = [i for i in order if i in jumps]
+
+    # passages belong to a paper: they are results where papers are wanted
+    passages: dict[int, ev.Found] = {}
+    if "work" in f.types and f.edge_type is None and f.logic_jump is None and any(k in ev.PASSAGES for k in kinds):
+        hits = ev.find(s, q, qvec, [k for k in kinds if k in ev.PASSAGES], f)
+        if _bounded(f):
+            ok = set(apply_filters(s, list({x.work_id for x in hits}), replace(f, types=("work",))))
+            hits = [x for x in hits if x.work_id in ok]
+        passages = {x.id: x for x in hits}
+
+    # one list of both, by fused score; ("e", entity id) or ("p", row id)
+    units = sorted([("e", i) for i in order] + [("p", i) for i in passages],
+                   key=lambda u: (-(fused[u[1]] if u[0] == "e" else passages[u[1]].fused), u[0], names.get(u[1], u[1]) if u[0] == "e" else u[1]))
+    head = units if passages else units[:max(rerank_top, offset + limit)]  # neighbours are folded below
+    ents = {e.id: e for e in s.execute(select(Entity).where(Entity.id.in_([i for t, i in head if t == "e"]))).scalars()}
+    head = [u for u in head if u[0] == "p" or u[1] in ents]
+    scores = {u: fused[u[1]] if u[0] == "e" else passages[u[1]].fused for u in head}
+    relevance: dict[tuple[str, int], float] = {}
+    read: dict[int, float] = {}  # row id -> its own relevance
+    rows: dict[int, Any] = {}
     if rerank and head:
         top = head[:rerank_top]
         # aliases count: people search by other names (a Chinese name, an abbreviation)
         aliases: dict[int, list[str]] = {}
         for eid, alias in s.execute(select(EntityAlias.entity_id, EntityAlias.alias)
-                                    .where(EntityAlias.entity_id.in_(top))).all():
+                                    .where(EntityAlias.entity_id.in_([i for t, i in top if t == "e"]))).all():
             aliases.setdefault(eid, []).append(alias)
-        rr = get_reranker().score(q, [entity_text(ents[i]) + "\n" + "\n".join(aliases.get(i, [])[:20])
-                                      for i in top])
-        for i, sc in zip(top, rr):
-            relevance[i] = sc
-            scores[i] = 1.0 + sc  # reranked results always above the un-reranked tail
-        head = sorted(top, key=lambda i: -scores[i]) + head[rerank_top:]
+        best = {i: evidence[i][0].id for t, i in top if t == "e" and i in evidence}
+        best = dict(sorted(best.items(), key=lambda kv: -evidence[kv[0]][0].fused)[:max(1, rerank_top * RERANK_EVIDENCE // RERANK_TOP)])
+        rows = ev.rows_of(s, [*best.values(), *(i for t, i in top if t == "p")])
+        docs = [entity_text(ents[i]) + "\n" + "\n".join(aliases.get(i, [])[:20]) if t == "e" else _passage_text(rows[i])
+                for t, i in top] + [rows[c].text for c in best.values()]
+        rr = get_reranker().score(q, docs)
+        for u, sc in zip(top, rr):
+            relevance[u] = sc
+        least = get_settings().thresholds.recall_min
+        for (i, c), sc in zip(best.items(), rr[len(top):]):
+            read[c] = sc
+            low = rows[c].text.lower()
+            if sc >= least or any(t in low for t in terms):  # evidence that would not be shown moves nothing
+                relevance["e", i] = max(relevance["e", i], sc)
+        for u in top:
+            scores[u] = 1.0 + relevance[u]  # reranked results always above the un-reranked tail
+        place = {u: n for n, u in enumerate(top)}
+        head = sorted(top, key=lambda u: (-scores[u], place[u])) + head[rerank_top:]
+    if passages:
+        # like evidence under an asset: a passage is shown for its words or its meaning, not for being
+        # the least distant one (every paper has some passage)
+        rows.update(ev.rows_of(s, [i for t, i in head if t == "p" and i not in rows]))
+        least = get_settings().thresholds.recall_min
+        head = [u for u in head if u[0] == "e" or relevance.get(u, 0.0) >= least or any(t in rows[u[1]].text.lower() for t in terms)]
+        head, folded = _fold(s, head, passages)
+    else:
+        folded = {}
     page = head[offset:offset + limit]
-    src = source_works(s, page)
-    return [dict(summarize(ents[i], scores[i], src.get(i, [])), relevance=round(relevance[i], 4) if i in relevance else None)
-            for i in page]
+    ids = [i for t, i in page if t == "e"]
+    src = source_works(s, ids)
+    shown = _matching(s, {i: evidence[i] for i in ids if i in evidence}, rows, read, terms)
+    works = ev.works_of(s, [x.work_id for found in shown.values() for x in found] + [passages[i].work_id for t, i in page if t == "p"])
+    out = []
+    for u in page:
+        t, i = u
+        rel = round(relevance[u], 4) if u in relevance else None
+        if t == "e":
+            out.append(dict(summarize(ents[i], scores[u], src.get(i, [])), relevance=rel, matched_evidence=[
+                ev.view(rows[x.id], x, works[x.work_id], terms, read.get(x.id)) for x in shown.get(i, [])]))
+        else:
+            v = ev.view(rows[i], passages[i], works[passages[i].work_id], terms)
+            out.append(dict(v, kind="passage", result_key=f"passage:{v['chunk_key']}", score=round(scores[u], 4), relevance=rel,
+                            folded=folded.get(i, [])))
+    return out
+
+
+def _passage_text(row: Any) -> str:
+    from ..pipeline.evidence_index import embed_input
+
+    return embed_input(row.locator_json, row.text)
+
+
+def _with_jump(s: Session, ids: list[int], f: Filters) -> set[int]:
+    """The claims among ``ids`` that some paper states with (or only without) a logic jump."""
+    flagged: set[int] = set()
+    stated: set[int] = set()
+    for dst, attrs in s.execute(select(Edge.dst, Edge.attrs).where(Edge.dst.in_(ids), Edge.type.in_(("supports", "contradicts")),
+                                                                   Edge.status != "rejected")).all():
+        records = [attrs or {}, *(attrs or {}).get("evidence_records", [])]
+        stated.add(dst)
+        if any(r.get("logic_jump") for r in records):
+            flagged.add(dst)
+    flagged |= _jumps(s, ids)
+    return flagged if f.logic_jump else stated - flagged
+
+
+def _jumps(s: Session, ids: list[int]) -> set[int]:
+    """The same from the statements: one paper may state a claim twice, once with and once without."""
+    from ..db.models import DocumentChunk
+    from ..pipeline.evidence_index import has_index
+    from .evidence_search import valid
+
+    if not ids or not has_index(s):
+        return set()
+    keys = select(Entity.key).where(Entity.id.in_(ids), Entity.type == "claim")
+    rows = list(s.execute(select(DocumentChunk.id).where(DocumentChunk.entity_key.in_(keys),
+                                                         DocumentChunk.source_kind == "claim_statement")).scalars())
+    return {x.entity_id for x in valid(s, rows, Filters(types=("claim",), logic_jump=True)).values()}
+
+
+def _matching(s: Session, evidence: dict[int, list[Any]], rows: dict[int, Any], read: dict[int, float],
+              terms: list[str]) -> dict[int, list[Any]]:
+    """The evidence worth showing for each result: records that have the searched words, without those
+    that have only a part of what another one has (of two papers with one claim, the one whose
+    condition was asked for); by meaning alone, the best one when the reranker found it relevant."""
+    from .evidence_search import rows_of
+
+    rows.update(rows_of(s, [x.id for found in evidence.values() for x in found[:4 * MAX_EVIDENCE] if x.id not in rows]))
+    th = get_settings().thresholds.recall_min
+    out = {}
+    for i, found in evidence.items():
+        found = [x for x in found if x.id in rows]
+        has = {x.id: frozenset(t for t in terms if t in rows[x.id].text.lower()) for x in found}
+        full = [x for x in found if has[x.id] and not any(has[x.id] < has[y.id] for y in found)]
+        full.sort(key=lambda x: (-len(has[x.id]), -read.get(x.id, 0.0), -x.fused, x.id))
+        out[i] = full[:MAX_EVIDENCE] or [x for x in found[:1] if read.get(x.id, 0.0) >= th]
+    return out
+
+
+def _fold(s: Session, head: list[tuple[str, int]], passages: dict[int, Any]) -> tuple[list[tuple[str, int]], dict[int, list[str]]]:
+    """Neighbouring passages of one document stand for one place: the best stays, the others are named."""
+    from ..db.models import DocumentChunk
+
+    ids = [i for t, i in head if t == "p"]
+    at = {r.id: (r.link_key, r.seq, r.chunk_key) for r in s.execute(
+        select(DocumentChunk.id, DocumentChunk.link_key, DocumentChunk.seq, DocumentChunk.chunk_key).where(DocumentChunk.id.in_(ids))).all()}
+    kept: dict[tuple[str | None, int], int] = {}
+    folded: dict[int, list[str]] = {}
+    out = []
+    for u in head:
+        if u[0] == "p":
+            link, seq, key = at[u[1]]
+            near = next((kept[link, n] for n in (seq - 1, seq + 1) if (link, n) in kept), None)
+            if near is not None:
+                folded.setdefault(near, []).append(key)
+                continue
+            kept[link, seq] = u[1]
+        out.append(u)
+    return out, folded
 
 
 def _browse_query(s: Session, f: Filters):
@@ -216,6 +371,10 @@ def _browse_query(s: Session, f: Filters):
     from sqlalchemy import and_, exists, or_
 
     q = select(Entity.id).where(Entity.type.in_(f.types), Entity.status != "rejected")
+    if f.logic_jump is not None:
+        jump = Edge.attrs["logic_jump"].as_boolean()
+        stated = select(Edge.id).where(Edge.dst == Entity.id, Edge.type.in_(("supports", "contradicts")), Edge.status != "rejected")
+        q = q.where(Entity.type == "claim", exists(stated.where(jump)) if f.logic_jump else and_(exists(stated), ~exists(stated.where(jump))))
     if not f.include_candidates:
         q = q.where(Entity.status != "candidate")
 
@@ -279,13 +438,16 @@ def search_page(s: Session, q: str, f: Filters | None = None, limit: int = 20, o
     f = f or Filters()
     if not q.strip():
         return browse_page(s, f, limit, offset)
+    from .evidence_search import status
+
     rows = search(s, q, f, limit=limit + 1, offset=offset)
-    return {"results": rows[:limit], "offset": offset, "has_more": len(rows) > limit}
+    return {"results": rows[:limit], "offset": offset, "has_more": len(rows) > limit, "index": status(s)}
 
 
 def summarize(e: Entity, score: float | None = None, sources: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     a = e.attrs or {}
     return {
+        "kind": "entity", "result_key": e.key,
         "id": e.id, "key": e.key, "type": e.type, "name": e.canonical_name, "status": e.status,
         "external_id": e.external_id, "score": round(score, 4) if score is not None else None,
         "origin": a.get("origin"), "sources": sources or [],

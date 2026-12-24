@@ -34,7 +34,10 @@ def handler(kind: str):
 
 # Kinds whose result only depends on the library state: a second request while one is still
 # queued is the same work, so it is coalesced instead of running the whole thing twice.
-COALESCE = ("rebuild", "nightly", "enrich", "agent_review", "organise_tree", "make_cards", "download_model")
+COALESCE = ("rebuild", "nightly", "enrich", "agent_review", "organise_tree", "make_cards", "download_model",
+            "index_documents")
+# Kinds that read files or may cost money: only their own routes queue them, with a payload they checked.
+DEDICATED = ("read_paper", "ingest_batch", "index_documents", "download_model")
 # Kinds that mostly wait for the network, for minutes: the worker runs them beside the queue, so
 # imports go on meanwhile.
 ASIDE = ("download_model",)
@@ -212,6 +215,14 @@ class Worker(threading.Thread):
                 recover_stale_jobs(s)
         except Exception:
             log.exception("could not recover stale jobs")
+        try:
+            from .services.documents import due
+
+            with session_scope() as s:
+                if due(s):  # a library from before this index, or files still to be read
+                    enqueue(s, "index_documents", {})
+        except Exception:
+            log.exception("could not queue indexing")
         self._daily_backup()
         self._last_check = 0.0
 
@@ -338,6 +349,48 @@ def _download_model(s: Session, p: dict[str, Any]) -> dict[str, Any]:
     update_settings(ready)
     reset_models()
     return {"applied": ready, "rebuild_job": enqueue(s, "rebuild", {}).id if changed else None}
+
+
+INDEX_SLICE = 20.0  # seconds: a long indexing run lets the other jobs (imports) go in between
+
+
+@handler("index_documents")
+def _index_documents(s: Session, p: dict[str, Any]) -> dict[str, Any]:
+    """Records, passages and vectors the evidence index still lacks (services/documents.py). What is not
+    done within a slice goes on in a job of its own, queued behind those already waiting."""
+    import time
+
+    from .services.documents import index_all
+
+    job_id = CURRENT_JOB.get()
+    until = time.monotonic() + INDEX_SLICE
+    out = index_all(s, progress=lambda step, done, total: set_progress(job_id, {"step": step, "done": done, "total": total}),
+                    stop=lambda: "cancelled" if cancel_requested(job_id) else "partial" if time.monotonic() > until else None,
+                    scope="all" if p.get("scope") == "all" else "missing", work_key=p.get("work"))
+    if out["status"] == "partial":
+        out["next_job"] = enqueue(s, "index_documents", {}).id
+    return out
+
+
+def request_cancel(s: Session, job_id: int) -> Job | None:
+    """Ask a job to stop at the next point where nothing is lost. One that has not started never does;
+    kinds that cannot stop run to their end."""
+    j = s.get(Job, job_id)
+    if j is None:
+        return None
+    if s.execute(update(Job).where(Job.id == job_id, Job.status == "queued")
+                 .values(status="done", result={"status": "cancelled"}, finished_at=utcnow())).rowcount == 0:
+        _kv_set(s, f"job:{job_id}:cancel", {"at": utcnow().isoformat()})
+    s.flush()
+    s.refresh(j)
+    return j
+
+
+def cancel_requested(job_id: int | None) -> bool:
+    if job_id is None:
+        return False
+    with session_scope() as s:
+        return s.get(KV, f"job:{job_id}:cancel") is not None
 
 
 @handler("retro_tag")

@@ -15,16 +15,18 @@ import numpy as np
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.orm import Session
 
-from ..db.models import KV, Edge, Embedding, Entity, EntityAlias, Extraction, RawObject, ReviewItem, Work
+from ..db.models import KV, DocumentChunk, Edge, Embedding, Entity, EntityAlias, Extraction, RawObject, ReviewItem, Work
 from ..db.session import backup_database, has_fts, recent_backup
 from ..config import get_settings
 from .decisions import apply_all
+from .evidence_index import rebuild_records, remove_inactive
 from .graph import (
     CACHE_USED,
     VECTORS,
     Graph,
     embed_texts,
     entity_text,
+    index_model,
     nli_both_ways,
     prune_vector_cache,
     rerank,
@@ -80,6 +82,18 @@ def _prewarm_embeddings(s: Session, progress: Progress | None = None) -> int:
         if progress:
             progress("vectors", min(i + PREWARM_BATCH, len(texts)), len(texts))
     return len(texts)
+
+
+def _prewarm_records(s: Session) -> int:
+    """The same for the statements of the papers (evidence_index). Passages of attached files are left to
+    the background job: until it is done, words find them."""
+    from ..ml import get_embedder
+    from .evidence_index import STRUCTURED, embed_rows
+
+    if index_model(s) in (None, get_embedder().name):
+        return 0  # nothing changed model: what is new is embedded below
+    rows = list(s.execute(select(DocumentChunk).where(DocumentChunk.source_kind.in_(STRUCTURED))).scalars())
+    return embed_rows(s, rows, commit=lambda _n: s.commit(), force=True)
 
 
 def _prewarm_pairs(s: Session, progress: Progress | None = None) -> int:
@@ -171,6 +185,7 @@ def rebuild(s: Session, backup: bool = True, force: bool = False, progress: Prog
     ensure_downloaded()
     s.info[CACHE_USED] = set()
     prewarmed = _prewarm_embeddings(s, progress)
+    _prewarm_records(s)
     _prewarm_pairs(s, progress)
     if progress:
         progress("graph", 0, 0)
@@ -227,9 +242,15 @@ def rebuild(s: Session, backup: bool = True, force: bool = False, progress: Prog
                         + ", ".join(f"#{x['id']} {x['op']}" for x in skipped))
     promoted = promote_topics(g)
     s.flush()
+    from .. import jobs
+    from ..services import documents
     from .materialize import reconcile_cards
 
     cards = reconcile_cards(g)
+    evidence = rebuild_records(g)
+    remove_inactive(g)
+    if documents.due(s):  # passages without a vector of the (new) model: words find them meanwhile
+        jobs.enqueue(s, "index_documents", {})
     pruned = prune_vector_cache(s)
     s.info.pop(CACHE_USED, None)
     hv = {"entity": max(g.next_id - 1, s.execute(select(func.coalesce(func.max(Entity.id), 0))).scalar_one()),
@@ -242,6 +263,6 @@ def rebuild(s: Session, backup: bool = True, force: bool = False, progress: Prog
     g.id_plan = g.item_plan = None
     return {"extractions": n, "cites": cites, "decisions_applied": applied, "topics_promoted": promoted,
             "entities": s.query(Entity).count(), "edges": s.query(Edge).count(),
-            "seconds": round(time.time() - t0, 2), "prewarmed": prewarmed, "cards": cards, "decisions_skipped": skipped,
-            "vector_cache_pruned": pruned, "failed": failed,
+            "seconds": round(time.time() - t0, 2), "prewarmed": prewarmed, "cards": cards,
+            "evidence": evidence, "decisions_skipped": skipped, "vector_cache_pruned": pruned, "failed": failed,
             "warnings": warnings}

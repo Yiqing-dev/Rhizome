@@ -85,8 +85,45 @@ export type EntityType = "work" | "dataset" | "method" | "idea" | "claim" | "top
 
 export interface Source { work_id: number; title: string; year: number | null; edge: string; evidence: string | null }
 export interface Hit {
+  kind?: "entity"; result_key?: string;
   id: number; key: string; type: EntityType; name: string; status: string; external_id: string | null;
   score: number | null; origin?: string | null; sources: Source[]; relevance?: number | null;
+  matched_evidence?: Evidence[];
+}
+export type SearchScope = "assets" | "reports" | "source" | "all";
+export type DocumentRole = "main" | "report" | "open_report" | "supplement";
+export type AttachRole = "main" | "report" | "supplement";
+export type SourceKind = "claim_statement" | "asset_context" | "issue" | "card" | "question" | "report" | "source" | "supplement";
+/** Where in a file: 1-based pages, lines and table rows; `label` is a figure or table number the text itself gives. */
+export interface Locator {
+  doc?: string; heading?: string[]; label?: string; pages?: [number, number]; lines?: [number, number]; rows?: [number, number];
+  table?: boolean; evidence?: string | null;
+}
+/** Something a paper or one of its files says, in the stored words. */
+export interface Evidence {
+  source_kind: SourceKind; chunk_key: string | null; work_key: string; work_id: number; title: string; year: number | null;
+  item_path: string | null; locator: Locator | null; snippet: string; clipped?: [boolean, boolean]; terms?: string[];
+  verification: "unverified" | "located" | "checked" | "disputed"; relevance: number | null; field?: string;
+  boundary?: string | null; evidence?: string | null; evidence_type?: string | null; stance?: "supports" | "contradicts";
+  logic_jump?: boolean; statement?: string | null; via?: string | null;
+}
+/** A passage of a document. It has a `result_key`, no entity id: it is not an asset. */
+export interface PassageHit extends Evidence { kind: "passage"; result_key: string; role: DocumentRole; file: string | null; folded: string[] }
+export type SearchResult = Hit | PassageHit;
+export const isPassage = (h: SearchResult): h is PassageHit => h.kind === "passage";
+export interface IndexStatus {
+  records: "ready" | "partial" | "missing"; chunks: Partial<Record<SourceKind, number>>; without_vector: number;
+  documents: Partial<Record<DocumentRole, Partial<Record<DocumentStatus, number>>>>;
+}
+export interface SearchPage<R = SearchResult> { results: R[]; has_more?: boolean; total?: number; offset?: number; index?: IndexStatus }
+export interface Excerpt extends Omit<Evidence, "snippet"> {
+  text: string; before: { chunk_key: string; text: string; locator: Locator }[]; after: { chunk_key: string; text: string; locator: Locator }[];
+  document: { link_key: string; role: DocumentRole; doc: string; name: string; mime: string | null; passages: number } | null;
+}
+export type DocumentStatus = "pending" | "ready" | "needs_ocr" | "unsupported" | "encrypted" | "damaged" | "missing" | "error" | "not_synced";
+export interface DocumentView {
+  link_key: string; role: DocumentRole; doc: string; name: string; mime: string | null; sha256: string; status: DocumentStatus;
+  detail: { reason?: string; passages?: number; pages?: number; unread_pages?: number[]; lines?: number }; extraction_id: number | null; created_at: string;
 }
 /** What the library holds against a claim: an opposing claim, or (id null) papers without one. */
 export interface RecallConflict {
@@ -96,7 +133,7 @@ export interface RecallConflict {
 export interface RecallHit extends Hit {
   good: boolean; forgetting: number; seen_days: number; sources_total: number; conflicts: RecallConflict[];
   /** The questions it answers, best first; no shared words means only the meaning is close. */
-  matches: { question: string; n: number; relevance: number; shared: string[]; alias: string | null }[];
+  matches: { question: string; n: number; relevance: number; shared: string[]; alias: string | null; evidence?: string | null }[];
 }
 export interface RecallPlan { questions: { text: string; results: number }[]; results: RecallHit[]; read: number }
 /** A paper on the Home page's "recently captured" list. */
@@ -119,7 +156,7 @@ export interface Card extends Hit {
   attrs: Record<string, any>; aliases: { alias: string; lang: string; source: string }[];
   edges: Record<string, EdgeView[]>; edge_counts?: Record<string, number>; created_at: string;
   work?: { openalex_id: string | null; dois: string[]; year: number | null; tier: number } | null;
-  exports?: ExportView[]; balance?: ClaimBalance;
+  exports?: ExportView[]; balance?: ClaimBalance; documents?: DocumentView[]; statements?: Evidence[];
 }
 export interface SidePaper { work_id: number; paper: string; year: number | null; strength: string | null }
 /** One paper for or against a claim. `states` is the opposing claim it makes, if it makes one. */
@@ -229,7 +266,30 @@ export const api = {
   health: () => req<{ ok: boolean; version: string; read_only: boolean; moved_to?: string | null; language: string; theme?: string; accent?: string }>("GET", "/health"),
   stats: () => req<Stats>("GET", "/stats"),
   search: (q: string, f: Record<string, unknown> = {}) =>
-    req<{ results: Hit[]; has_more?: boolean; total?: number; offset?: number }>("GET", "/search", undefined, { q, ...f }),
+    req<SearchPage<Hit>>("GET", "/search", undefined, { q, ...f }),
+  /** With a scope: assets, passages of documents, or both. */
+  searchIn: (scope: SearchScope, q: string, f: Record<string, unknown> = {}) =>
+    req<SearchPage>("GET", "/search", undefined, { ...f, q, scope }),
+  excerpt: (chunk: string, around = 1) => req<Excerpt>("GET", `/chunks/${encodeURIComponent(chunk)}`, undefined, { around }),
+  indexStatus: () => req<IndexStatus>("GET", "/index/status"),
+  reindex: (scope: "missing" | "all", workId?: number) => req<JobView>("POST", "/index/rebuild", { scope, work_id: workId }),
+  documents: (workId: number) => req<{ documents: DocumentView[] }>("GET", `/entity/${workId}/documents`),
+  attachDocuments: async (workId: number, files: File[], role: AttachRole) => {
+    const fd = new FormData();
+    files.forEach((f) => fd.append("files", f, f.name));
+    fd.append("role", role);
+    const r = await fetch(apiUrl(`/entity/${workId}/documents`), { method: "POST", headers: { Authorization: authHeader() }, body: fd });
+    const data = await r.json().catch(() => null);
+    if (!r.ok) throw new ApiError(r.status, (data as { detail?: unknown } | null)?.detail ?? data);
+    changed();
+    return data as { documents: DocumentView[]; attached: string[]; job: JobView };
+  },
+  detachDocument: (workId: number, link: string) => req<{ documents: DocumentView[] }>("DELETE", `/entity/${workId}/documents/${link}`),
+  documentFile: async (workId: number, link: string) => {
+    const r = await fetch(apiUrl(`/entity/${workId}/documents/${link}/file`), { headers: { Authorization: authHeader() } });
+    if (!r.ok) throw new ApiError(r.status, null);
+    return r.blob();
+  },
   /** `touch` false: a preview, which does not count as having looked at the item. */
   entity: (id: number, touch = true) => req<Card>("GET", `/entity/${id}`, undefined, touch ? {} : { touch: false }),
   neighbors: (id: number, hops = 1, offset = 0) => req<GraphView>("GET", `/entity/${id}/neighbors`, undefined, { hops, offset }),

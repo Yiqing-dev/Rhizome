@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { errorText, type EntityType, type Hit, type Source } from "../api";
 import { href } from "../router";
 import { LeafIcon } from "./icons";
+import { EvidenceItem } from "./SourceExcerpt";
 import { Skeleton, type SkeletonKind } from "./Skeleton";
 
 export function TypeBadge({ type }: { type: EntityType | string }) {
@@ -60,6 +61,9 @@ export function HitRow({ h, score }: { h: Hit; score?: number | null }) {
         {h.origin === "user" ? <span className="pill user">{t("origin.user")}</span> : null}
       </div>
       <Sources sources={h.sources} />
+      {!!h.matched_evidence?.length && (
+        <ul className="plain founds">{h.matched_evidence.map((v) => <EvidenceItem key={v.chunk_key ?? v.item_path} v={v} name={h.name} />)}</ul>
+      )}
       {(shown !== null || h.external_id) && (
         <div className="meta">
           {h.external_id ? <code>{h.external_id}</code> : null}

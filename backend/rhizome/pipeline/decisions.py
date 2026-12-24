@@ -65,7 +65,23 @@ def record(g: Graph, op: str, payload: dict[str, Any]) -> HumanDecision:
     g.s.flush()
     if op == "merge":
         g.invalidate_redirects()
+    _reindex_evidence(g, d)
     return d
+
+
+def _reindex_evidence(g: Graph, d: HumanDecision) -> None:
+    """What a decision moves between entities. Rejections and withdrawals need nothing here: search
+    checks the entity, the link and the export of every record it returns."""
+    from .evidence_index import refresh_cards, refresh_work
+
+    if d.op == "split":  # the papers whose links went to the new entity take their statements along
+        works = {k for sig in d.payload["edges"] for k in (sig["src"], sig["dst"]) if k.startswith("work:")}
+        for e in (g.by_key(k) for k in sorted(works)):
+            if e is not None and e.type == "work":
+                refresh_work(g, e)
+    elif d.op in ("merge", "create_idea"):
+        keys = [d.payload["into"]] if d.op == "merge" else [free_key("idea", d.payload["text"])]
+        refresh_cards(g, [e.key for e in (g.by_key(k) for k in keys) if e is not None])
 
 
 def revoke(g: Graph, decision_id: int) -> bool:

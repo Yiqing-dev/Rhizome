@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Fragment, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { api, ApiError, errorText, type Card, type EdgeView, type ExportView } from "../api";
+import { api, ApiError, errorText, type Card, type DocumentView, type EdgeView, type ExportView } from "../api";
+import { Documents } from "../components/Documents";
 import { ClaimBalance, EdgeActions } from "../components/Evidence";
 import LocalGraph from "../components/LocalGraph";
 import { EntityLink, Loading, TypeBadge, edgeToken } from "../components/common";
@@ -9,6 +10,7 @@ import { useLoad } from "../hooks";
 import { fmtDate } from "../i18n";
 import { href } from "../router";
 
+const NO_DOCS: DocumentView[] = [];
 const EDGE_ORDER = ["about", "applicable_to", "proposes", "uses", "produces", "evaluates", "supports", "contradicts",
   "extends", "relates_to", "cites", "is_a", "of_organism", "of_modality"];
 
@@ -34,7 +36,7 @@ function EditMenu({ card, onDone }: { card: Card; onDone: () => void }) {
   async function suggest(q: string) {
     setInto(q);
     if (q.trim().length < 2) return setCands([]);
-    const r = await api.search(q, { types: card.type, limit: 8 }).catch(() => ({ results: [] as any[] }));
+    const r = await api.search(q, { types: card.type, limit: 8 }).catch(() => ({ results: [] }));
     setCands(r.results.filter((h: any) => h.key !== card.key).map((h: any) => ({ key: h.key, name: h.name })));
   }
   return (
@@ -175,6 +177,7 @@ function PaperCard({ card, onChanged }: { card: Card; onChanged: () => void }) {
           {showRaw === ex.extraction_id && <pre className="raw">{ex.raw}</pre>}
         </section>
       ))}
+      <Documents workId={card.id} initial={card.documents ?? NO_DOCS} onChanged={onChanged} />
     </div>
   );
 }

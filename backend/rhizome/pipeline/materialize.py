@@ -16,7 +16,7 @@ from ..i18n import _
 from ..inference.cache import cached, can_ask, judged
 from ..rxf.schema import RxfDocument, parse_stored, uses_ids
 from ..text import alias_default, norm, sha256
-from .canonicalize import is_user, link_contradiction, resolve_claim, resolve_free, resolve_modality, resolve_organism
+from .canonicalize import free_key, is_user, link_contradiction, resolve_claim, resolve_free, resolve_modality, resolve_organism
 from .graph import Graph, embed_texts, knn, rerank
 
 log = logging.getLogger(__name__)
@@ -128,8 +128,11 @@ def _materialize_doc(g: Graph, ex: Extraction, doc: RxfDocument) -> Materialized
     # file-local id -> library entity (None when the item was not stored, e.g. a fabricated accession)
     ids: dict[str, Entity | None] = {}
     by_id = uses_ids(doc)
+    # the same by place in the file ("claims[0]"), for the evidence index: older exports have no ids
+    places: dict[str, str | None] = {}
 
-    def remember(item, ent: Entity | None) -> None:
+    def remember(path: str, item, ent: Entity | None) -> None:
+        places[path] = ent.key if ent is not None else None
         if item.id and item.id not in ids:
             ids[item.id] = ent
 
@@ -147,15 +150,15 @@ def _materialize_doc(g: Graph, ex: Extraction, doc: RxfDocument) -> Materialized
     for name in p.modalities:
         edge(work, resolve_modality(g, name), "of_modality")
 
-    for t in doc.topics:
+    for i, t in enumerate(doc.topics):
         r = resolve_free(g, "topic", t.name, status="candidate", aliases=tuple(t.aliases))
         if r.created:
             _topic_relation_candidates(g, r.entity)
         edge(work, r.entity, t.relation)
-        remember(t, r.entity)
+        remember(f"topics[{i}]", t, r.entity)
         out.topics.append(r.entity)
 
-    for c in doc.claims:
+    for i, c in enumerate(doc.claims):
         # evidence type and boundary belong to this paper's statement of the claim (the edge),
         # not to the claim entity shared by every paper that makes it
         cr = resolve_claim(g, c.text, {})
@@ -173,7 +176,7 @@ def _materialize_doc(g: Graph, ex: Extraction, doc: RxfDocument) -> Materialized
                                       "strength": eattrs["strength"], "extraction_id": eid,
                                       "score": round(p_contra, 4)},
                     dedupe=f"contradiction:{work.key}|{other.key}", score=p_contra)
-        remember(c, cr.entity)
+        remember(f"claims[{i}]", c, cr.entity)
         out.assets.append(cr.entity)
     stated = {x.key: x for x in out.assets}  # only claims so far
     for pair in g.contradict_pairs() if stated else ():
@@ -181,9 +184,9 @@ def _materialize_doc(g: Graph, ex: Extraction, doc: RxfDocument) -> Materialized
         if a is not None and b is not None and a.id != b.id and (a.key in stated or b.key in stated):
             link_contradiction(g, a, b, work)
 
-    for d in doc.assets.datasets:
+    for i, d in enumerate(doc.assets.datasets):
         ent = _dataset(g, d, checks, authoritative=d.role == "produces")
-        remember(d, ent)
+        remember(f"assets.datasets[{i}]", d, ent)
         if ent is None:
             continue
         edge(work, ent, d.role, evidence=d.evidence)
@@ -193,9 +196,9 @@ def _materialize_doc(g: Graph, ex: Extraction, doc: RxfDocument) -> Materialized
             edge(ent, resolve_modality(g, d.modality), "of_modality")
         out.assets.append(ent)
 
-    for m in doc.assets.methods:
+    for i, m in enumerate(doc.assets.methods):
         ent = _method(g, m, checks, authoritative=m.role == "proposes")
-        remember(m, ent)
+        remember(f"assets.methods[{i}]", m, ent)
         if ent is None:
             continue
         edge(work, ent, m.role, evidence=m.evidence)
@@ -206,7 +209,7 @@ def _materialize_doc(g: Graph, ex: Extraction, doc: RxfDocument) -> Materialized
             edge(ent, pr.entity, "extends")
         out.assets.append(ent)
 
-    for idea in doc.assets.ideas:
+    for i, idea in enumerate(doc.assets.ideas):
         transfer, topic = None, None
         if idea.transfer:
             transfer = idea.transfer.model_dump()
@@ -225,7 +228,7 @@ def _materialize_doc(g: Graph, ex: Extraction, doc: RxfDocument) -> Materialized
             g.update_attrs(r.entity, transfer=transfer)
             g.reindex(r.entity)
         edge(work, r.entity, "proposes", attrs={"origin": idea.origin})
-        remember(idea, r.entity)
+        remember(f"assets.ideas[{i}]", idea, r.entity)
         if topic is not None:
             edge(r.entity, topic, "applicable_to", attrs={"transfer_type": idea.transfer.type,
                                                           "barrier": idea.transfer.barrier})
@@ -233,12 +236,12 @@ def _materialize_doc(g: Graph, ex: Extraction, doc: RxfDocument) -> Materialized
 
     # user insights: create all first, so an insight may link to another insight of the same file
     insights = []
-    for ins in doc.user_insights:
+    for i, ins in enumerate(doc.user_insights):
         r = resolve_free(g, "idea", ins.text, attrs={"origin": "user", "weight": 2.0}, origin="user")
         if r.created or is_user(r.entity):
             g.update_attrs(r.entity, origin="user", weight=2.0)
         edge(work, r.entity, "proposes", attrs={"origin": "user"}, confidence=1.0)
-        remember(ins, r.entity)
+        remember(f"user_insights[{i}]", ins, r.entity)
         insights.append((ins, r.entity))
         out.assets.append(r.entity)
     for ins, me in insights:
@@ -258,11 +261,56 @@ def _materialize_doc(g: Graph, ex: Extraction, doc: RxfDocument) -> Materialized
                        link_names=sorted(set((me.attrs or {}).get("link_names", [])) | set(names)),
                        links_unresolved=unresolved)
     # which entity each insight became, so the paper card can show and edit the current wording
-    ex.meta = {**meta, "insight_keys": [me.key for _, me in insights]}
+    ex.meta = {**meta, "insight_keys": [me.key for _, me in insights], "item_keys": places}
 
     if doc.depth == "deep":
         _make_cards(g, doc, work, out.assets, lookup, dropped=lambda ref: by_id and ref in ids and ids[ref] is None)
     g.reindex(work)  # attrs (tldr, depth) were attached after create(); index the final text
+    return out
+
+
+def items_of(doc: RxfDocument):
+    """(listing, position, item) of everything in an export that becomes an entity."""
+    for listing, items in (("topics", doc.topics), ("claims", doc.claims), ("assets.datasets", doc.assets.datasets),
+                           ("assets.methods", doc.assets.methods), ("assets.ideas", doc.assets.ideas),
+                           ("user_insights", doc.user_insights)):
+        for i, it in enumerate(items):
+            yield listing, i, it
+
+
+def locate_items(g: Graph, doc: RxfDocument, meta: dict[str, Any]) -> dict[str, str | None]:
+    """Which entity each item of an export already taken in became, for exports from before that was
+    recorded: the lookups materialisation starts with (id, then name, then key), nothing created and no
+    neighbour asked. An item whose name is no longer known is left out."""
+    checks: dict[str, str] = meta.get("checks", {})
+    out: dict[str, str | None] = {}
+
+    def free(etype: str, name: str) -> Entity | None:
+        return g.by_alias(etype, name) or g.by_key(free_key(etype, name))
+
+    for listing, i, it in items_of(doc):
+        e: Entity | None
+        if listing == "topics":
+            e = free("topic", it.name) or next((x for x in (g.by_alias("topic", a) for a in it.aliases) if x), None)
+        elif listing == "claims":
+            e = free("claim", it.text)
+        elif listing in ("assets.ideas", "user_insights"):
+            e = free("idea", it.text)
+        elif listing == "assets.datasets":
+            acc = (it.accession or "").strip()
+            if acc and checks.get(acc) in ("not_found", "bad_format"):
+                out[f"{listing}[{i}]"] = None
+                continue
+            if acc and effective_database(acc, it.database) == "Zenodo":
+                acc = f"zenodo.{normalize_zenodo(acc)}"
+            e = (g.by_key(f"dataset:{acc}") or g.by_external_id("dataset", acc)) if acc else None
+            e = e or (free("dataset", it.name) if it.name else None)
+        else:
+            repo = normalize_repo(it.repo) if it.repo else None
+            e = (g.by_key(f"method:repo:{repo}") or g.by_external_id("method", repo)) if repo else None
+            e = e or free("method", it.name)
+        if e is not None:
+            out[f"{listing}[{i}]"] = e.key
     return out
 
 
@@ -437,17 +485,22 @@ def rekey_card(s, card: ReviewCard, entity_key: str) -> ReviewCard:
     return clone
 
 
+ORPHANED_CARDS = "cards_orphaned"  # KV: ids of the cards suspended because their entity was gone
+
+
 def reconcile_cards(g: Graph) -> dict[str, int]:
     """After a rebuild: cards follow merges, duplicates (older ids, language switches) collapse
     into one, cards whose entity disappeared (e.g. an auto-merge under different thresholds) join
-    a live card with the same question or are suspended. Views of vanished keys are dropped and
-    pending queue items whose entities are gone become obsolete."""
+    a live card with the same question or are suspended until it is back (a withdrawal undone). Views
+    of vanished keys are dropped and pending queue items whose entities are gone become obsolete."""
     from ..db.models import AccessLog, ReviewItem
 
     s = g.s
     live = set(s.execute(select(Entity.key)).scalars())
     out = {"rekeyed": 0, "merged": 0, "suspended": 0}
     by_q: dict[str, ReviewCard] = {}
+    row = s.get(KV, ORPHANED_CARDS)
+    waiting = set(row.v or []) if row is not None else set()
     cards = list(s.execute(select(ReviewCard).order_by(ReviewCard.id)).scalars())
     for c in cards:
         key = g.resolve_key(c.entity_key)
@@ -456,6 +509,9 @@ def reconcile_cards(g: Graph) -> dict[str, int]:
             out["rekeyed"] += 1
         if c.entity_key in live:
             by_q.setdefault(c.q, c)
+            if c.id in waiting:  # suspended here, not by the user
+                waiting.discard(c.id)
+                c.suspended = False
     for c in list(s.execute(select(ReviewCard).order_by(ReviewCard.id)).scalars()):
         if c.entity_key in live:
             continue
@@ -465,7 +521,13 @@ def reconcile_cards(g: Graph) -> dict[str, int]:
             out["merged"] += 1
         elif not c.suspended:
             c.suspended = True
+            waiting.add(c.id)
             out["suspended"] += 1
+    if waiting or row is not None:
+        if row is None:
+            s.add(KV(k=ORPHANED_CARDS, v=sorted(waiting)))
+        else:
+            row.v = sorted(waiting)
     for row in s.execute(select(AccessLog)).scalars().all():
         if g.resolve_key(row.entity_key) not in live:
             s.delete(row)
@@ -537,6 +599,8 @@ def make_pending_cards(s, limit: int = 500) -> dict[str, Any]:
     it in the cache. A declined asset keeps its template. With no model backend the list waits."""
     from .. import jobs
 
+    from .evidence_index import refresh_cards
+
     pairs = _pending_cards(s)
     if not pairs:
         return {"made": 0, "declined": 0, "left": 0}
@@ -551,6 +615,7 @@ def make_pending_cards(s, limit: int = 500) -> dict[str, Any]:
             qa = judged(s, "make_card", _card_context(e, w))
             if qa:
                 upsert_card(g, e.key, qa[0], qa[1], "local_llm", priority=_card_priority(e))
+                refresh_cards(g, [e.key])
                 made += 1
             else:
                 declined += 1

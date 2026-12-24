@@ -7,6 +7,7 @@ import type { RecallConflict, RecallHit, RecallPlan, Source } from "../api";
 import { fmtNum } from "../i18n";
 import { href } from "../router";
 import { EmptyState, entityHref } from "./common";
+import { Marked } from "./SourceExcerpt";
 
 type T = (k: string, o?: Record<string, unknown>) => string;
 
@@ -47,6 +48,7 @@ function Result({ h }: { h: RecallHit }) {
   const { t } = useTranslation();
   const [m, ...also] = h.matches;
   const src = h.sources[0];
+  const said = h.matched_evidence?.find((v) => v.chunk_key === m.evidence);  // the words it was found by, when not its name
   return (
     <li className="recall-hit">
       <span className="label">{t(`type.${h.type}`)}
@@ -58,6 +60,12 @@ function Result({ h }: { h: RecallHit }) {
         {m.shared.length ? <>{t("recall.shared")} <b>{m.shared.join(", ")}</b></> : t("recall.meaning")}
         {m.alias && <> · {t("recall.alias", { name: m.alias })}</>}
       </span>
+      {said && (
+        <span className="why">
+          {t(`source.kind.${said.source_kind}`)}{said.evidence ? ` § ${said.evidence}` : ""}: <Marked text={said.boundary ?? said.snippet.replace(/\n+/g, " · ")} terms={said.terms} />
+          {said.logic_jump && <span className="pill warn">{t("paper.logic_jump")}</span>}
+        </span>
+      )}
       {src && <span className="why">{t(`recall.role.${src.edge}`)} <Papers papers={h.sources} total={h.sources_total} /></span>}
       {also.length > 0 && <span className="why">{t("recall.also")} {also.map((x) => `“${x.question}”`).join(" ")}</span>}
       <span className="why">{seen(h.seen_days, t)}</span>
