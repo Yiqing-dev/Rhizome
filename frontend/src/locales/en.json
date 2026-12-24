@@ -21,7 +21,8 @@
     "claim": "Claim",
     "topic": "Topic",
     "organism": "Organism",
-    "modality": "Modality"
+    "modality": "Modality",
+    "observation": "Observation"
   },
   "edge": {
     "about": "about",
@@ -37,7 +38,8 @@
     "is_a": "is a",
     "of_organism": "organism",
     "of_modality": "modality",
-    "relates_to": "relates to"
+    "relates_to": "relates to",
+    "records": "records"
   },
   "status": {
     "candidate": "candidate",
@@ -84,7 +86,8 @@
     "scope_all": "Everything",
     "any_claim": "Any claim",
     "with_jump": "Only logical leaps",
-    "without_jump": "Without logical leaps"
+    "without_jump": "Without logical leaps",
+    "no_topic": "Without a topic"
   },
   "home": {
     "ingested": "Ingested {{work}}",
@@ -188,7 +191,9 @@
       "idea_one": "{{count}} idea",
       "idea_other": "{{count}} ideas",
       "claim_one": "{{count}} claim",
-      "claim_other": "{{count}} claims"
+      "claim_other": "{{count}} claims",
+      "observation_one": "{{count}} observation",
+      "observation_other": "{{count}} observations"
     },
     "when_today": "Today {{time}}",
     "when_yesterday": "Yesterday",
@@ -202,7 +207,8 @@
       "method": "Methods",
       "idea": "Ideas",
       "claim": "Claims",
-      "topic": "Topics"
+      "topic": "Topics",
+      "observation": "Observations"
     }
   },
   "action": {
@@ -227,7 +233,8 @@
     "abstract": "Abstract",
     "report": "Claude's review report",
     "open_access": "Open access",
-    "link": "Link"
+    "link": "Link",
+    "observations": "Observations"
   },
   "depth": {
     "light": "Light export",
@@ -278,7 +285,8 @@
       "claim": "Claims",
       "topic": "Topics",
       "organism": "Organisms",
-      "modality": "Modalities"
+      "modality": "Modalities",
+      "observation": "Observations"
     }
   },
   "entity": {
@@ -325,7 +333,8 @@
     "method": "Methods",
     "idea": "Ideas",
     "claim": "Claims",
-    "work": "Papers"
+    "work": "Papers",
+    "observation": "Observations"
   },
   "map": {
     "title": "Topic map",
@@ -358,7 +367,8 @@
     "size_by": "Size by",
     "show_shared": "Lines for shared papers",
     "about": "Papers about it {{n}}",
-    "applicable": "Applicable to it {{n}}"
+    "applicable": "Applicable to it {{n}}",
+    "loose_observations": "Observations not filed under a topic: {{n}}"
   },
   "review": {
     "title": "Review queue",
@@ -640,7 +650,10 @@
       "report": "report passages",
       "source": "paper passages",
       "supplement": "supplement passages"
-    }
+    },
+    "rxf_version": "Export format",
+    "rxf_v1": "Version 1: the format in use so far",
+    "rxf_v2": "Version 2: adds observations, limits, assumptions and questions"
   },
   "lang": {
     "short_en": "EN",
@@ -714,7 +727,10 @@
       "create_idea": "new idea",
       "retract": "withdraw exports",
       "reject_entity": "reject asset",
-      "contradict": "mark as contradicting"
+      "contradict": "mark as contradicting",
+      "set_questions": "correct questions",
+      "make_cards": "add review cards",
+      "derive_claim": "claim from an observation"
     }
   },
   "edit": {
@@ -830,7 +846,7 @@
       "asset_context": "In this paper",
       "issue": "Issue",
       "card": "Review card",
-      "question": "Question it answers",
+      "question": "Matched by this question",
       "report": "Report",
       "source": "Paper text",
       "supplement": "Supplement"
@@ -905,5 +921,67 @@
       "main_not_pdf": "{{file}} is not a PDF.",
       "too_large": "{{file}} is too large."
     }
+  },
+  "origin_of": {
+    "paper": "paper",
+    "model": "model's suggestion",
+    "user": "your judgement",
+    "unknown": "Fields without a label: their source was not recorded."
+  },
+  "field": {
+    "boundary": "Holds within",
+    "reasoning": "Reasoning",
+    "alternative_explanations": "Other explanations",
+    "context": "Context",
+    "significance": "Why it may matter",
+    "accession": "Accession",
+    "organism": "Organism",
+    "tissue": "Tissue",
+    "modality": "Modality",
+    "scale": "Scale",
+    "experimental_design": "Experimental design",
+    "unique_properties": "What is rare about it",
+    "validation_value": "What it can test",
+    "limitations": "Limitations",
+    "io": "Input → output",
+    "assumptions": "Assumptions",
+    "failure_conditions": "Fails when",
+    "components": "Parts usable alone",
+    "complexity": "Complexity",
+    "barrier": "Obstacle to transfer",
+    "original_context": "Original context",
+    "abstraction": "Principle",
+    "prerequisites": "Needs first",
+    "question": "Question",
+    "name": "Name",
+    "text": "Text",
+    "evidence": "Evidence",
+    "evidence_type": "Evidence type",
+    "test": "How to test it",
+    "location": "Place",
+    "severity": "Severity"
+  },
+  "statement": {
+    "one": "What the paper says",
+    "many": "What {{n}} papers say, one by one"
+  },
+  "question": {
+    "title": "Found by these questions",
+    "copy": "Copy questions",
+    "copied": "Copied.",
+    "edit": "Correct questions",
+    "add": "Add a question",
+    "edit_hint": "One question per line. They only help to find this entry; the export stays as it was written. Undo under Decisions."
+  },
+  "derive": {
+    "title": "Make an idea or a claim from this",
+    "hint": "The observation stays as the paper recorded it. The new entry is yours and links back to it.",
+    "text": "Text of the new entry",
+    "save": "Save"
+  },
+  "cards_offer": {
+    "none": "This export brought no review cards.",
+    "make": "Make cards for it",
+    "done": "Cards added. Undo under Decisions."
   }
 }

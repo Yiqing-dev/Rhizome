@@ -6,9 +6,11 @@ discussion. It is versioned independently of the app.
 | File | Purpose |
 | --- | --- |
 | `schema/rxf-v1.schema.json` | JSON Schema (draft 2020-12): a published copy generated from `backend/rhizome/rxf/schema.py`, which is the only source (the validator builds its schema from the models at runtime) |
+| `schema/rxf-v2.schema.json` | The same for version 2, generated from `backend/rhizome/rxf/v2.py` |
 | `examples/*.yaml` | Valid examples (synthetic papers) — contract-test inputs |
 | `examples/invalid/*.yaml` | Must be rejected — contract-test inputs |
-| `instructions/export-instructions.{zh,en}.md` | Text for the Claude / ChatGPT Project instructions |
+| `instructions/export-instructions.{zh,en}.md` | Text for the Claude / ChatGPT Project instructions (version 1) |
+| `instructions/export-instructions-v2.{zh,en}.md` | The same for version 2 |
 
 ## Rules of the format
 
@@ -46,7 +48,36 @@ All optional, defaults shown:
 | `assets.datasets[].database` | — | `GEO` `SRA` `ENA` `GSA` `CNGB` `ArrayExpress` `Zenodo` `other`; the accession is format-checked per database |
 | `assets.ideas[].transfer.to` | — | the file-local id of the target topic (a free name is still accepted) |
 
+## Version 2
+
+Version 1 stays the default everywhere (`rhz rxf schema`, `rhz rxf instructions`, `GET /rxf/instructions`,
+`rhz_rxf_guide`); ask for version 2 with `--version 2`, `?version=2` or `version=2`. A file is checked and
+stored in the version it was written in. Nothing is added to an old file: no origin, evidence, ID or topic
+is made up for it.
+
+Version 2 keeps the lists of version 1 and adds:
+
+| Field | Meaning |
+| --- | --- |
+| `observations[]` (top level) | something the paper reports that has no topic or use yet. `id`, `text` and `evidence` are required; `origin` is `paper` unless stated; `context`, `links_to`, `source_ref` are optional; `significance` needs `interpretation_origin` |
+| `retrieve_when` on observations, claims, datasets, methods and ideas | 0 to 3 real questions this item helps to answer; they find the item and are never shown as evidence |
+| `claims[].reasoning`, `.alternative_explanations` | how the paper gets there, and what else could explain it |
+| `datasets[].experimental_design`, `.unique_properties`, `.validation_value`, `.limitations` | what a later study needs to know to reuse the data |
+| `methods[].assumptions`, `.failure_conditions`, `.components`, `.complexity` | when it holds, when it breaks, which parts work alone |
+| `ideas[].original_context`, `.abstraction`, `.prerequisites` | where it comes from, the principle, what it needs first |
+| `field_origins` on claims, datasets, methods and ideas | per field: `paper`, `model` or `user` |
+| `source_ref` | `{doc, page, section, figure, table}`; `page` counts PDF pages from 1. A place is only called verified after it was checked against the file |
+
+Stricter than version 1: IDs are unique in the file; `transfer.to` points at a topic, `affected_claims` at claims;
+self references, dangling references and references to the wrong kind are rejected with the path, the expected
+kind and the value found.
+
+`review_cards` left out or empty means that this export brings no cards. None are made up for it; the app offers
+to add them. Version 1 files keep their template cards.
+
 ## Changelog
+
+- **v2** (2026-12-24) — observations, questions, origins per field, context of assets, checked references.
 
 - **v1** (2026-10-03) — initial version.
 - **v1, additive** (2026-10-04) — optional `id`s and in-file references, top-level `id` / `exported_at`

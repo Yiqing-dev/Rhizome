@@ -9,7 +9,7 @@ import { useJob, useLoad } from "../hooks";
 import { go, href } from "../router";
 
 type Topic = TopicMap["nodes"][number];
-const MEASURES = ["work", "dataset", "method", "idea", "claim"] as const;
+const MEASURES = ["work", "dataset", "method", "idea", "claim", "observation"] as const;
 
 export default function MapPage() {
   const { t } = useTranslation();
@@ -21,6 +21,7 @@ export default function MapPage() {
   const [shared, setShared] = useState(true);
   const value = useCallback((n: Topic) => (by === "work" ? n.size : n.counts[by] ?? 0), [by]);
   const map = useLoad(() => api.topicMap(cands), [cands]);
+  const loose = useLoad(() => api.search("", { types: "observation", no_topic: true, limit: 1 }), []);
   const [form, setForm] = useState({ name: "", definition: "", examples: "", counter: "", parent: "" });
   const [busy, setBusy] = useState(false);
   const onHover = useCallback((id: number | null) => setHover(id), []);
@@ -121,6 +122,9 @@ export default function MapPage() {
           </aside>
         </div>
       ) : <EmptyState title={t("map.empty")} hint={t("map.empty_hint")} />)}
+      {!!loose.data?.total && (
+        <p><a href={href("search?types=observation&no_topic=true")}>{t("map.loose_observations", { n: loose.data.total })} →</a></p>
+      )}
       <details className="panel disclosure">
         <summary><h2>{t("map.new_topic")}</h2><span className="hint">{t("map.new_topic_hint")}</span></summary>
         <form className="stack-sm" onSubmit={create}>

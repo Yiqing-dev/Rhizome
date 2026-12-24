@@ -5,13 +5,14 @@ import { api, ApiError, errorText, type Card, type DocumentView, type EdgeView, 
 import { Documents } from "../components/Documents";
 import { ClaimBalance, EdgeActions } from "../components/Evidence";
 import LocalGraph from "../components/LocalGraph";
+import { CardOffer, Derive, OriginBadge, PaperStatements } from "../components/Statements";
 import { EntityLink, Loading, TypeBadge, edgeToken } from "../components/common";
 import { useLoad } from "../hooks";
 import { fmtDate } from "../i18n";
 import { href } from "../router";
 
 const NO_DOCS: DocumentView[] = [];
-const EDGE_ORDER = ["about", "applicable_to", "proposes", "uses", "produces", "evaluates", "supports", "contradicts",
+const EDGE_ORDER = ["about", "applicable_to", "proposes", "uses", "produces", "evaluates", "supports", "contradicts", "records",
   "extends", "relates_to", "cites", "is_a", "of_organism", "of_modality"];
 
 /** Corrections as human decisions (each one listed under Decisions, where it can be undone). */
@@ -162,6 +163,19 @@ function PaperCard({ card, onChanged }: { card: Card; onChanged: () => void }) {
                 </div>
               </div>))}</div>
           </>) : null}
+          {ex.observations.length ? (<>
+            <div className="section-label">{t("paper.observations")}</div>
+            <div className="claims">{ex.observations.map((o, i) => (
+              <div key={i} className="claim">
+                {o.entity_id ? <a href={href(`entity/${o.entity_id}`)}>{o.text}</a> : o.text}
+                <div className="tags">
+                  <span className="evidence">{o.evidence}</span>
+                  <OriginBadge origin={o.origin} />
+                  {o.context ? <span className="muted small">· {o.context}</span> : null}
+                </div>
+                {o.significance ? <div className="tags small">{o.significance}<OriginBadge origin={o.interpretation_origin} /></div> : null}
+              </div>))}</div>
+          </>) : null}
           {ex.issues.length ? (<>
             <div className="section-label">{t("paper.issues")}</div>
             <ul className="issues">{ex.issues.map((x, i) => (
@@ -169,6 +183,7 @@ function PaperCard({ card, onChanged }: { card: Card; onChanged: () => void }) {
                 {x.location ? <span className="evidence"> {x.location} </span> : " "}{x.text}
                 {x.test ? <span className="muted small"> — {x.test}</span> : null}</li>))}</ul>
           </>) : null}
+          {ex.without_cards && ex.sha ? <CardOffer work={card.key} sha={ex.sha} /> : null}
           <div>
             <button className="link" style={{ paddingLeft: 0 }} onClick={() => setShowRaw(showRaw === ex.extraction_id ? null : ex.extraction_id)}>
               {showRaw === ex.extraction_id ? t("paper.raw_hide") : t("paper.raw")}
@@ -184,7 +199,7 @@ function PaperCard({ card, onChanged }: { card: Card; onChanged: () => void }) {
 
 function AssetAttrs({ card }: { card: Card }) {
   const { t } = useTranslation();
-  const hidden = new Set(["id", "tldr", "rxf_extraction", "transfer", "links", "links_unresolved", "verified", "weight", "origin", "edited", "original_text"]);
+  const hidden = new Set(["id", "tldr", "rxf_extraction", "transfer", "links", "links_unresolved", "verified", "weight", "origin", "edited", "original_text", "context"]);
   const rows = Object.entries(card.attrs).filter(([k, v]) => !hidden.has(k) && v !== null && typeof v !== "object");
   if (!rows.length && !card.attrs.transfer && card.aliases.length <= 1) return null;
   return (
@@ -278,6 +293,8 @@ export default function EntityPage({ id }: { id: number }) {
             </div>
           </header>
           {c.type === "work" ? <PaperCard card={c} onChanged={() => card.reload()} /> : <AssetAttrs card={c} />}
+          {c.id === id && <PaperStatements card={c} onChanged={card.reload} />}
+          {c.type === "observation" && c.id === id ? <Derive key={c.key} card={c} onDone={card.reload} /> : null}
           <EditMenu card={c} onDone={card.reload} />
           {c.id === id && <ClaimBalance card={c} onChanged={card.reload} />}
           <LocalGraph center={c.id} version={c} />

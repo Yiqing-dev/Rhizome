@@ -44,12 +44,13 @@ class Base(DeclarativeBase):
 
 # ---- entity / edge vocabularies -------------------------------------------------
 
-ENTITY_TYPES = ("work", "dataset", "method", "idea", "claim", "topic", "organism", "modality")
-ASSET_TYPES = ("dataset", "method", "idea", "claim")
+ENTITY_TYPES = ("work", "dataset", "method", "idea", "claim", "observation", "topic", "organism", "modality")
+ASSET_TYPES = ("dataset", "method", "idea", "claim", "observation")
+# from a paper to what it brought
+SOURCE_EDGE_TYPES = ("proposes", "uses", "produces", "evaluates", "supports", "contradicts", "records")
 EDGE_TYPES = (
-    "about", "applicable_to", "proposes", "uses", "produces", "evaluates", "supports",
-    "contradicts", "extends", "cites", "is_a", "of_organism", "of_modality",
-    "relates_to",  # a user insight pointing at the claim / method / ... it is about
+    "about", "applicable_to", *SOURCE_EDGE_TYPES, "extends", "cites", "is_a", "of_organism", "of_modality",
+    "relates_to",  # a user insight or an observation pointing at the claim / method / ... it is about
 )
 EDGE_STATUS = ("auto", "confirmed", "rejected")
 

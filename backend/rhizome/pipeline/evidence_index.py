@@ -15,6 +15,7 @@ applied, and only what really changed is written or embedded again."""
 from __future__ import annotations
 
 import logging
+import re
 import threading
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -29,6 +30,7 @@ from ..db.models import (
     ChunkEmbedding,
     DocumentChunk,
     DocumentLink,
+    SOURCE_EDGE_TYPES as SOURCE_TYPES,
     Edge,
     Entity,
     Extraction,
@@ -36,7 +38,7 @@ from ..db.models import (
     ReviewCard,
 )
 from ..db.session import has_fts
-from ..rxf.schema import RxfDocument, parse_stored
+from ..rxf.schema import Document, parse_stored
 from ..text import sha256
 from .graph import Graph, index_model
 
@@ -53,7 +55,6 @@ PASSAGES = ("report", "source", "supplement")
 SCOPES = {"assets": STRUCTURED, "reports": ("report",), "source": ("source", "supplement"),
           "all": STRUCTURED + PASSAGES, "passages": PASSAGES}  # "passages": recall's, not offered outside
 PUBLIC_SCOPES = ("assets", "reports", "source", "all")
-SOURCE_TYPES = ("proposes", "uses", "produces", "evaluates", "supports", "contradicts")
 
 
 # ---- full text ------------------------------------------------------------------------------
@@ -138,15 +139,20 @@ def make_key(*parts: Any) -> str:
     return sha256("\n".join(str(p) for p in parts))[:40]
 
 
+# a field that says only this says nothing: it must not be found as if it were a finding
+_PLACEHOLDERS = frozenset("""未报告 未提及 未说明 不适用 无 暂无 n/a na none null not_reported not_stated not_applicable
+unreported - -- — tbd""".split())
+
+
 def _compose(fields: list[tuple[str, Any]]) -> tuple[str, list[list[Any]]]:
-    """One line per field that says something, and where each field is in the text."""
+    """One line per value that says something, and where each field is in the text."""
     lines: list[str] = []
     spans: list[list[Any]] = []
     at = 0
     for name, value in fields:
         for v in value if isinstance(value, (list, tuple)) else [value]:
             line = " ".join(str(v).split()) if v not in (None, "") else ""
-            if not line:
+            if not line or line.casefold().rstrip(".。").replace(" ", "_") in _PLACEHOLDERS:
                 continue
             spans.append([name, at, at + len(line)])
             lines.append(line)
@@ -160,68 +166,135 @@ def field_of(row: DocumentChunk, name: str) -> str | None:
     return "; ".join(found) or None
 
 
-def _dataset_fields(d) -> list[tuple[str, Any]]:
-    return [("name", d.name if d.name != d.accession else None), ("accession", d.accession), ("organism", d.organism),
-            ("tissue", d.tissue), ("modality", d.modality), ("scale", d.scale)]
+# the fields of each kind of item that go into its record, in reading order; the first ones only name it
+_FIELDS: dict[str, tuple[int, tuple[str, ...]]] = {
+    "claims": (0, ("text", "boundary", "reasoning", "alternative_explanations", "evidence", "evidence_type")),
+    "observations": (0, ("text", "context", "significance", "evidence")),
+    "assets.datasets": (2, ("name", "accession", "organism", "tissue", "modality", "scale", "experimental_design",
+                            "unique_properties", "validation_value", "limitations", "evidence")),
+    "assets.methods": (1, ("name", "io", "modality", "assumptions", "failure_conditions", "components", "complexity", "evidence")),
+    "assets.ideas": (1, ("text", "barrier", "original_context", "abstraction", "prerequisites", "evidence")),
+    "issues": (0, ("text", "test", "location", "severity")),
+}
+# inferences nobody signed are the model's: a paper does not say what else its data could be used for
+_INFERRED = ("validation_value", "alternative_explanations", "abstraction", "barrier")
 
 
-def iter_records(ex: Extraction, resolved_items: dict[str, str], doc: RxfDocument | None = None) -> Iterator[Record]:
-    """The records of one export. ``resolved_items`` says which entity each item became (``claims[0]``
-    -> its key); an item that is not there was not stored, or its link was rejected, and has none."""
+def _values(listing: str, it: Any) -> list[tuple[str, Any]]:
+    out = []
+    for name in _FIELDS[listing][1]:
+        v = getattr(it.transfer, "barrier", None) if name == "barrier" else getattr(it, name)
+        out.append((name, None if listing == "assets.datasets" and name == "name" and v == it.accession else v))
+    return out
+
+
+def _origins(listing: str, it: Any, said: Iterable[str]) -> dict[str, str]:
+    """Who each field of an item comes from, where that is known."""
+    given = {"barrier" if k == "transfer" else k: v for k, v in it.field_origins.items()}
+    if listing == "observations" and it.interpretation_origin:
+        given.setdefault("significance", it.interpretation_origin)
+    own = it.origin if listing in ("observations", "assets.ideas") else None
+    out = {}
+    for name in dict.fromkeys(said):
+        o = given.get(name) or ("model" if name in _INFERRED else own if name == "text" else None)
+        if o:
+            out[name] = o
+    return out
+
+
+def place_of(it: Any) -> dict[str, Any]:
+    """``source_ref`` as a locator: the file, the page and what is on it."""
+    ref = getattr(it, "source_ref", None)
+    if ref is None:
+        return {}
+    label = ", ".join(x for x in (ref.section, ref.figure, ref.table) if x)
+    return {k: v for k, v in (("doc", ref.doc or "main"), ("pages", [ref.page, ref.page] if ref.page else None),
+                              ("label", label)) if v}
+
+
+def item_at(output: dict[str, Any], path: str) -> dict[str, Any] | None:
+    """``assets.methods[2]`` of a stored export."""
+    m = re.fullmatch(r"([a-z_.]+)\[(\d+)\]", path)
+    cur: Any = output
+    for part in m.group(1).split(".") if m else ():
+        cur = cur.get(part) if isinstance(cur, dict) else None
+    items = cur if m and isinstance(cur, list) else []
+    return items[int(m.group(2))] if m and int(m.group(2)) < len(items) else None
+
+
+def iter_records(ex: Extraction, resolved_items: dict[str, str], doc: Document | None = None,
+                 questions: Callable[[str, str | None], list[str] | None] = lambda path, key: None) -> Iterator[Record]:
+    """The records of one export: what it says about each item, and one per question an item answers.
+    ``resolved_items`` says which entity each item became (``claims[0]`` -> its key); an item that is not
+    there was not stored, or its link was rejected, and has none. ``questions``: the user's own."""
+    from .materialize import items_of
+
     doc = doc or parse_stored(ex.output, ex.schema_version)
     sha, work = source_sha(ex), ex.work_key or ""
+    claim_keys = {c.id: resolved_items.get(f"claims[{i}]") for i, c in enumerate(doc.claims) if c.id}
+    for listing, i, it in [*items_of(doc), *(("issues", i, x) for i, x in enumerate(doc.issues))]:
+        path = f"{listing}[{i}]"
+        entity = work if listing == "issues" else resolved_items.get(path)
+        if entity is None or listing == "topics":
+            continue
+        evidence = it.location if listing == "issues" else getattr(it, "evidence", None)
+        where: dict[str, Any] = {"path": path, **({"id": it.id} if it.id else {}), **({"evidence": evidence} if evidence else {}),
+                                 **place_of(it)}
+        about: dict[str, Any] = {}
+        if listing == "claims":
+            about = {"evidence_type": it.evidence_type, "logic_jump": bool(it.logic_jump), "stance": it.stance}
+        elif listing == "issues":
+            about = {"severity": it.severity, "affects": [k for c in it.affected_claims if (k := claim_keys.get(c))]}
+        elif listing == "observations":
+            about = {"role": "records", "origin": it.origin}
+        elif listing in ("assets.ideas", "user_insights"):
+            about = {"role": "proposes", "origin": getattr(it, "origin", "user")}
+        else:
+            about = {"role": it.role}
 
-    def record(kind: str, path: str, entity: str | None, fields: list[tuple[str, Any]], item: Any = None,
-               evidence: str | None = None, **meta: Any) -> Record | None:
-        body, spans = _compose(fields)
-        if not body:
-            return None
-        where: dict[str, Any] = {"path": path}
-        if getattr(item, "id", None):
-            where["id"] = item.id
-        if evidence:
-            where["evidence"] = evidence
-        return Record(chunk_key=make_key(kind, sha, path, RECORDS_PARSER), work_key=work, source_kind=kind, item_path=path,
-                      text=body, entity_key=entity, extraction_id=ex.id, source_sha=sha, locator=where,
-                      meta={"fields": spans, **{k: v for k, v in meta.items() if v not in (None, "", [])}})
+        def record(kind: str, at: str, body: str, spans: list[list[Any]], seq: int = 0, **meta: Any) -> Record:
+            return Record(
+                chunk_key=make_key(kind, sha, at, RECORDS_PARSER), work_key=work, source_kind=kind, item_path=at, text=body,
+                entity_key=entity, extraction_id=ex.id, source_sha=sha, seq=seq, locator={**where, "path": at},
+                meta={"fields": spans, **{k: v for k, v in {**about, **meta}.items() if v not in (None, "", [], {})}})
 
-    out: list[Record | None] = []
-    for i, c in enumerate(doc.claims):
-        path = f"claims[{i}]"
-        if path in resolved_items:
-            out.append(record("claim_statement", path, resolved_items[path], [
-                ("text", c.text), ("boundary", c.boundary), ("evidence", c.evidence), ("evidence_type", c.evidence_type)],
-                item=c, evidence=c.evidence, evidence_type=c.evidence_type, logic_jump=bool(c.logic_jump), stance=c.stance))
-    for i, d in enumerate(doc.assets.datasets):
-        path = f"assets.datasets[{i}]"
-        if path in resolved_items:
-            fields = _dataset_fields(d)
-            if any(v for n, v in fields if n not in ("name", "accession")) or d.evidence:
-                out.append(record("asset_context", path, resolved_items[path], [*fields, ("evidence", d.evidence)],
-                                  item=d, evidence=d.evidence, role=d.role))
-    for i, m in enumerate(doc.assets.methods):
-        path = f"assets.methods[{i}]"
-        if path in resolved_items and (m.io or m.modality or m.evidence):
-            out.append(record("asset_context", path, resolved_items[path], [
-                ("name", m.name), ("io", m.io), ("modality", m.modality), ("evidence", m.evidence)],
-                item=m, evidence=m.evidence, role=m.role))
-    for i, idea in enumerate(doc.assets.ideas):
-        path = f"assets.ideas[{i}]"
-        t = idea.transfer
-        if path in resolved_items and t is not None and t.barrier:
-            out.append(record("asset_context", path, resolved_items[path], [("text", idea.text), ("barrier", t.barrier)],
-                              item=idea, role="proposes", origin=idea.origin))
-    for i, iss in enumerate(doc.issues):
-        out.append(record("issue", f"issues[{i}]", work, [
-            ("text", iss.text), ("test", iss.test), ("location", iss.location), ("severity", iss.severity)],
-            item=iss, evidence=iss.location, severity=iss.severity))
-    yield from (r for r in out if r is not None)
+        parent = None
+        if listing in _FIELDS:
+            naming, _names = _FIELDS[listing]
+            body, spans = _compose(_values(listing, it))
+            said = [n for n, _a, _b in spans]
+            if body and (naming == 0 or any(n not in _FIELDS[listing][1][:naming] for n in said)):
+                kind = {"claims": "claim_statement", "issues": "issue"}.get(listing, "asset_context")
+                r = record(kind, path, body, spans, origins=_origins(listing, it, said))
+                parent = r.chunk_key
+                yield r
+        mine = questions(path, entity if listing != "issues" else None)
+        for n, q in enumerate(it.retrieve_when if mine is None else mine):
+            r = record("question", f"{path}.retrieve_when[{n}]", q, [["question", 0, len(q)]], seq=n,
+                       of=path, parent=parent, edited=mine is not None)
+            yield r
 
 
 # ---- which entity an item is now ------------------------------------------------------------------
 
 EDGE_OF = {"claims": lambda it: it.stance, "assets.datasets": lambda it: it.role, "assets.methods": lambda it: it.role,
-           "assets.ideas": lambda it: "proposes", "user_insights": lambda it: "proposes"}
+           "assets.ideas": lambda it: "proposes", "user_insights": lambda it: "proposes", "observations": lambda it: "records"}
+
+
+Questions = dict[tuple[str, str], list[str]]
+
+
+def question_edits(g: Graph) -> Questions:
+    """What the user made of the questions items are found by: by export and place, and by paper and
+    entity, so a corrected export of the paper keeps them."""
+    out: Questions = {}
+    for d in g.s.execute(select(HumanDecision).where(HumanDecision.op == "set_questions", HumanDecision.revoked_at.is_(None))
+                         .order_by(HumanDecision.id)).scalars():
+        p = d.payload
+        out[p["sha"], p["path"]] = p["questions"]
+        if p.get("key"):
+            out[g.resolve_key(p["work"]), g.resolve_key(p["key"])] = p["questions"]
+    return out
 
 
 def _splits(g: Graph) -> dict[str, list[str]]:
@@ -232,7 +305,7 @@ def _splits(g: Graph) -> dict[str, list[str]]:
     return out
 
 
-def resolve_items(g: Graph, ex: Extraction, doc: RxfDocument, work: Entity,
+def resolve_items(g: Graph, ex: Extraction, doc: Document, work: Entity,
                   splits: dict[str, list[str]] | None = None) -> dict[str, str]:
     """``claims[0]`` -> key of the entity it is now: what it became when the export was taken in, then
     merges and splits since. Only items whose link from the paper stands and whose entity is not rejected."""
@@ -259,8 +332,10 @@ def resolve_items(g: Graph, ex: Extraction, doc: RxfDocument, work: Entity,
     return out
 
 
-def _records_of_work(g: Graph, work: Entity, splits: dict[str, list[str]] | None = None) -> tuple[list[Record], set[str]]:
+def _records_of_work(g: Graph, work: Entity, splits: dict[str, list[str]] | None = None,
+                     edits: Questions | None = None) -> tuple[list[Record], set[str]]:
     """(records, keys of the entities the paper brought) from its current exports."""
+    asked = question_edits(g) if edits is None else edits
     out: list[Record] = []
     keys = {work.key}
     for ex in g.s.execute(select(Extraction).where(Extraction.work_key == work.key, Extraction.kind == "rxf",
@@ -268,7 +343,8 @@ def _records_of_work(g: Graph, work: Entity, splits: dict[str, list[str]] | None
         doc = parse_stored(ex.output, ex.schema_version)
         found = resolve_items(g, ex, doc, work, splits)
         keys.update(found.values())
-        out += iter_records(ex, found, doc)
+        sha = source_sha(ex)
+        out += iter_records(ex, found, doc, lambda path, key: asked.get((sha, path), asked.get((work.key, key or ""))))
     return out, keys
 
 
@@ -498,11 +574,11 @@ def rebuild_records(g: Graph) -> dict[str, int]:
     """Every record again from the current exports, once entities, decisions and cards are final.
     Passages of attached files stay: they are cut from files, not from the graph."""
     s = g.s
-    splits = _splits(g)
+    splits, edits = _splits(g), question_edits(g)
     records: list[Record] = []
     works = s.execute(select(Entity).where(Entity.type == "work", Entity.status != "rejected").order_by(Entity.id)).scalars().all()
     for w in works:
-        records += _records_of_work(g, w, splits)[0]
+        records += _records_of_work(g, w, splits, edits)[0]
     records += _card_records(g, s.execute(select(ReviewCard.entity_key).distinct()).scalars().all())
     out = store(s, records, _rows(s, DocumentChunk.source_kind.in_(STRUCTURED)))
     _place_links(g)

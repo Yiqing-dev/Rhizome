@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Home, the "Ledger": one ruled sheet in the Modernist system. Search with live results and
-// today's numbers on top, the six asset counts, then capture, the newest papers and recall side
+// today's numbers on top, the asset counts, then capture, the newest papers and recall side
 // by side. Everything is real data from /stats, /search and /recall.
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
@@ -14,8 +14,8 @@ import { fmtDate, fmtNum, parseUtc } from "../i18n";
 import { go, href } from "../router";
 import { start as startImport, useImport } from "../importStore";
 
-const TILE_TYPES = ["work", "dataset", "method", "idea", "claim", "topic"] as const;
-const COUNT_TYPES = ["dataset", "method", "idea", "claim"] as const;
+const TILE_TYPES = ["work", "dataset", "method", "idea", "claim", "observation", "topic"] as const;
+const COUNT_TYPES = ["dataset", "method", "idea", "claim", "observation"] as const;
 const RECALL_MAX = 8000; // the server reads this much of the context
 const LIVE_RESULTS = 6;
 const LIVE_DEBOUNCE_MS = 180;

@@ -13,12 +13,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
-from ..db.models import KV, Edge, Entity, ReviewItem, utcnow
+from ..db.models import ASSET_TYPES, KV, Edge, Entity, ReviewItem, utcnow
 from ..ml import get_embedder
 from ..pipeline.graph import VECTORS, Graph
 from .search import summarize
 
-ASSETS = ("dataset", "method", "idea", "claim")
+ASSETS = ASSET_TYPES
 
 
 def _two_hop(s: Session, entity_id: int) -> set[int]:

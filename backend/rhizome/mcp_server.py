@@ -108,7 +108,7 @@ def _j(obj: Any) -> str:
 
 @mcp.tool(annotations=WRITE)
 def rhz_ingest(rxf_yaml: str, filename: str = "claude-desktop.yaml", replace: bool = False, repair: bool = False) -> str:
-    """Store a paper discussion in Rhizome. `rxf_yaml` is a complete RXF v1 YAML document.
+    """Store a paper discussion in Rhizome. `rxf_yaml` is a complete RXF YAML document (version 1 or 2).
     Returns the work key, suspected hallucinated IDs, and related papers the user has read;
     on validation failure returns the error report to fix and resubmit. If the result lists
     `repairable`, the problems are known export drifts: call again with repair=true (the original
@@ -124,14 +124,20 @@ def rhz_ingest(rxf_yaml: str, filename: str = "claude-desktop.yaml", replace: bo
 
 
 @mcp.tool(annotations=READ)
-def rhz_rxf_guide(lang: str | None = None) -> str:
+def rhz_rxf_guide(lang: str | None = None, version: int = 1) -> str:
     """The RXF export instructions (skeleton + rules) and the user's current topic vocabulary.
     Call it before writing an RXF document when the conversation has no Rhizome Project
-    instructions. `lang`: zh_CN or en (default: the user's interface language)."""
+    instructions. `lang`: zh_CN or en (default: the user's interface language). `version`: 2 also takes
+    observations, assumptions, validation uses, where each inference comes from, and questions to find
+    an item by; 1 is the older, shorter format."""
     from .rxf.guide import instructions
 
+    try:
+        guide = instructions(lang, version)
+    except ValueError as e:
+        return _j({"error": str(e)})
     vocab = _call(lambda c: c.vocab())
-    return instructions(lang) + "\n\n## rhizome-vocab.yaml\n\n```yaml\n" + vocab.strip() + "\n```\n"
+    return guide + "\n\n## rhizome-vocab.yaml\n\n```yaml\n" + vocab.strip() + "\n```\n"
 
 
 @mcp.tool(annotations=READ)

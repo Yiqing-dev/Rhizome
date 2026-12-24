@@ -8,6 +8,7 @@ import { href } from "../router";
 import { EntityLink } from "./common";
 import { useTip } from "./Tip";
 import { Verification } from "./SourceExcerpt";
+import { Fields, Questions } from "./Statements";
 import { showToast } from "./Toast";
 
 type Tip = ReturnType<typeof useTip>;
@@ -83,6 +84,8 @@ function PaperRow({ p, card, stance, onChanged }: { p: BalancePaper; card: Card;
             {x.v && <Verification v={x.v.verification} />}
           </span>
           {x.boundary && <span className="small"><span className="muted">{t("review.limits")}:</span> {x.boundary}</span>}
+          {x.v && <Fields fields={x.v.fields.filter((f) => f.name === "reasoning" || f.name === "alternative_explanations")} />}
+          {x.v && <Questions v={x.v} entityKey={card.key} onChanged={onChanged} />}
         </div>
       ))}
       <span className="tags small">

@@ -17,7 +17,8 @@ from sqlalchemy.orm import Session
 
 from ..db.models import ChunkEmbedding, DocumentChunk, DocumentLink, Edge, Entity, Extraction, ReviewCard, Work
 from ..db.session import fts_unavailable, has_fts
-from ..pipeline.evidence_index import CHUNK_VECTORS, PASSAGES, SOURCE_TYPES, STRUCTURED, field_of, has_index, is_complete
+from ..db.models import SOURCE_EDGE_TYPES as SOURCE_TYPES
+from ..pipeline.evidence_index import CHUNK_VECTORS, PASSAGES, STRUCTURED, field_of, has_index, is_complete
 from ..text import search_units
 
 if TYPE_CHECKING:
@@ -87,7 +88,7 @@ def valid(s: Session, ids: list[int], f: "Filters") -> dict[int, Found]:
             continue
         link = None
         if e.id != w.id:
-            wanted = (meta["stance"],) if r.source_kind == "claim_statement" else SOURCE_TYPES
+            wanted = (meta["stance"],) if meta.get("stance") else SOURCE_TYPES
             found = [status[w.id, e.id, t] for t in wanted if (w.id, e.id, t) in status]
             if not any(x != "rejected" for x in found):
                 continue
@@ -250,10 +251,44 @@ def view(row: DocumentChunk, x: Found, work: dict[str, Any], q_terms: list[str],
         if row.source_kind == "claim_statement":
             out["logic_jump"] = bool(meta.get("logic_jump"))
             out["statement"] = field_of(row, "text")
+        if row.source_kind == "question":
+            out["question"] = row.text
+            out["parent"] = meta.get("parent")
     else:
         out["role"] = meta.get("role")
         out["file"] = meta.get("name")
     return out
+
+
+def parent_key(row: DocumentChunk) -> tuple[str | None, str]:
+    """What a record is about inside its export: a statement and the questions it answers share it."""
+    return row.source_sha, (row.meta_json or {}).get("of") or row.item_path or row.chunk_key
+
+
+def add_parents(s: Session, views: list[dict[str, Any]]) -> None:
+    """A question is only how an item was found. What is shown with it is the item's own words, with the
+    place and the limits they were given with."""
+    want = {v["parent"] for v in views if v.get("parent")}
+    rows = {c.chunk_key: c for c in s.execute(select(DocumentChunk).where(DocumentChunk.chunk_key.in_(want))).scalars()} if want else {}
+    for v in views:
+        row = rows.get(v.get("parent"))
+        if row is None:
+            continue
+        v["statement"] = field_of(row, "text") or row.text[:SNIPPET]
+        for name in ("boundary", "evidence"):
+            if x := field_of(row, name):
+                v[name] = x
+        if row.source_kind == "claim_statement":
+            v["logic_jump"] = bool((row.meta_json or {}).get("logic_jump"))
+
+
+def fields_of(row: DocumentChunk) -> list[dict[str, Any]]:
+    """Every field of a record with all its values, and who it comes from (None: nobody wrote it down)."""
+    meta = row.meta_json or {}
+    out: dict[str, dict[str, Any]] = {}
+    for name, a, b in meta.get("fields", []):
+        out.setdefault(name, {"name": name, "values": [], "origin": meta.get("origins", {}).get(name)})["values"].append(row.text[a:b])
+    return list(out.values())
 
 
 def works_of(s: Session, ids: Iterable[int]) -> dict[int, dict[str, Any]]:
@@ -270,31 +305,51 @@ def rows_of(s: Session, ids: Iterable[int]) -> dict[int, DocumentChunk]:
     return out
 
 
-def statements(s: Session, claim: Entity) -> list[dict[str, Any]]:
-    """Every place where a paper states this claim (or its opposite), each with its own conditions: two
-    papers, or two passages of one, are not folded together."""
+def statements(s: Session, e: Entity) -> list[dict[str, Any]]:
+    """Every place where a paper says something about this asset (for a claim: states it, or its opposite),
+    each with its own fields, conditions and questions: two papers, or two passages of one, are not
+    folded together and none replaces another."""
     from .search import Filters
 
     if not has_index(s):
         return []
-    ids = list(s.execute(select(DocumentChunk.id).where(DocumentChunk.entity_key == claim.key,
-                                                        DocumentChunk.source_kind == "claim_statement")).scalars())
-    good = valid(s, ids, Filters(types=("claim",)))
+    ids = list(s.execute(select(DocumentChunk.id).where(
+        DocumentChunk.entity_key == e.key, DocumentChunk.source_kind.in_(("claim_statement", "asset_context", "question"))))
+        .scalars())
+    good = valid(s, ids, Filters(types=(e.type,)))
     rows, works = rows_of(s, good), works_of(s, [x.work_id for x in good.values()])
-    out = [dict(view(rows[i], x, works[x.work_id], []), via=None) for i, x in good.items()]
+    asked: dict[tuple[str | None, str], list[DocumentChunk]] = defaultdict(list)
+    for r in sorted((r for r in rows.values() if r.source_kind == "question"), key=lambda r: r.seq):
+        asked[parent_key(r)].append(r)
+    files = {(f.work_key, f.doc): {"link_key": f.link_key, "name": f.name, "mime": f.mime} for f in s.execute(select(DocumentLink).where(
+        DocumentLink.work_key.in_({r.work_key for r in rows.values()}), DocumentLink.active)).scalars()} if rows else {}
+    out = []
+    for i, x in good.items():
+        r = rows[i]
+        qs = asked.get(parent_key(r), [])
+        if r.source_kind == "question":
+            if (r.meta_json or {}).get("parent") or r is not qs[0]:
+                continue  # shown with what it asks about; an item with nothing but questions is shown once
+        v = dict(view(r, x, works[x.work_id], []), via=None, fields=fields_of(r) if r.source_kind != "question" else [],
+                 questions=[q.text for q in qs], item_path=(r.meta_json or {}).get("of") or r.item_path, source_sha=r.source_sha)
+        v["document"] = files.get((r.work_key, v["locator"].get("doc")))
+        out.append(v)
+    if e.type != "claim":
+        return sorted(out, key=lambda v: (-(v["year"] or 0), v["work_id"], v["item_path"]))
     direct = {(v["work_id"], v["stance"]) for v in out}
     # papers that state something else, which a model found to entail this claim (never against it)
     for ed, key, name, year in s.execute(
             select(Edge, Entity.key, Entity.canonical_name, Work.year).join(Entity, Entity.id == Edge.src)
             .outerjoin(Work, Work.entity_id == Entity.id)
-            .where(Edge.dst == claim.id, Edge.type.in_(("supports", "contradicts")), Edge.status != "rejected",
+            .where(Edge.dst == e.id, Edge.type.in_(("supports", "contradicts")), Edge.status != "rejected",
                    Entity.type == "work", Entity.status != "rejected")).all():
         a = ed.attrs or {}
         if a.get("via") and (ed.src, ed.type) not in direct:
             out.append({"source_kind": "claim_statement", "chunk_key": None, "work_key": key, "work_id": ed.src, "title": name,
                         "year": year, "item_path": "", "locator": {}, "statement": None, "stance": ed.type, "evidence": ed.evidence,
                         "boundary": a.get("boundary"), "evidence_type": a.get("evidence_type"), "logic_jump": bool(a.get("logic_jump")),
-                        "verification": "checked" if ed.status == "confirmed" else "unverified", "via": a["via"]})
+                        "verification": "checked" if ed.status == "confirmed" else "unverified", "via": a["via"],
+                        "fields": [], "questions": [], "document": None, "source_sha": None})
     return sorted(out, key=lambda v: (v["stance"] != "supports", v["via"] is not None, -(v["year"] or 0), v["work_id"], v["item_path"]))
 
 

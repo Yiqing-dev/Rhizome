@@ -455,14 +455,14 @@ def create_app(settings: Settings | None = None, read_only: bool = False, start_
     @app.get("/search", dependencies=A)
     def search(q: str = "", types: str | None = None, edge_type: str | None = None, organism: str | None = None,
                modality: str | None = None, year_min: int | None = None, year_max: int | None = None,
-               tier: int | None = None, topic: int | None = None, scope: SearchScope = "assets",
+               tier: int | None = None, topic: int | None = None, no_topic: bool = False, scope: SearchScope = "assets",
                logic_jump: bool | None = None, limit: int = Query(20, ge=1, le=100),
                offset: int = Query(0, ge=0), s: Session = Depends(db)) -> dict[str, Any]:
         from ..services.search import DEFAULT_TYPES, Filters, search_page
 
         f = Filters(types=tuple(types.split(",")) if types else DEFAULT_TYPES, edge_type=edge_type,
                     organism=organism, modality=modality, year_min=year_min, year_max=year_max, tier=tier,
-                    topic=topic, scope=scope, logic_jump=logic_jump)
+                    topic=topic, no_topic=no_topic, scope=scope, logic_jump=logic_jump)
         return search_page(s, q, f, limit=limit, offset=offset)
 
     @app.get("/chunks/{chunk_key}", dependencies=A)
@@ -694,10 +694,10 @@ def create_app(settings: Settings | None = None, read_only: bool = False, start_
         return {"topic_id": topic.id, "key": topic.key, "decision_id": d.id, "job_id": job.id if job else None}
 
     @app.get("/rxf/instructions", dependencies=A, response_class=PlainTextResponse)
-    def rxf_instructions(lang: str | None = None) -> str:
+    def rxf_instructions(lang: str | None = None, version: int = Query(1, ge=1, le=2)) -> str:
         from ..rxf.guide import instructions
 
-        return instructions(lang)
+        return instructions(lang, version)
 
     @app.get("/vocab", dependencies=A, response_class=PlainTextResponse)
     def vocab(include_candidates: bool = True, mark: bool = False, s: Session = Depends(db)) -> str:

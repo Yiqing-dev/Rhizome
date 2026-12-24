@@ -15,7 +15,7 @@ from sqlalchemy import case, func, literal, select
 from sqlalchemy.orm import Session
 
 from .. import rawstore
-from ..db.models import ASSET_TYPES, Edge, Entity, EntityAlias, Extraction, ReviewItem, Work, utcnow
+from ..db.models import ASSET_TYPES, Edge, Entity, EntityAlias, Extraction, HumanDecision, ReviewItem, Work, utcnow
 from ..pipeline.evidence_index import has_index
 from .documents import documents_of
 from .evidence_search import statements
@@ -94,7 +94,8 @@ def entity_card(s: Session, entity_id: int, touch_access: bool = True) -> dict[s
                 "extraction_id": ex.id, "depth": o.get("depth"), "prompt_version": ex.prompt_version,
                 "schema_version": ex.schema_version, "created_at": ex.created_at.isoformat(),
                 "tldr": o.get("tldr", []), "claims": o.get("claims", []), "issues": o.get("issues", []),
-                "user_insights": _insight_views(s, ex), "suspect": (ex.meta or {}).get("suspect", []),
+                "observations": _placed(s, ex, "observations"), "user_insights": _insight_views(s, ex), "suspect": (ex.meta or {}).get("suspect", []),
+                "sha": (ex.input_hashes or [None])[0], "without_cards": without_cards(s, ex),
                 "raw": raw.decode("utf-8") if raw else None,
                 "has_pdf": len(ex.input_hashes or []) > 1,
                 "report": _report_text(ex),
@@ -102,8 +103,9 @@ def entity_card(s: Session, entity_id: int, touch_access: bool = True) -> dict[s
             })
         card["exports"] = exports
         card["documents"] = documents_of(s, e.key) if has_index(s) else []
-    elif e.type == "claim":
-        card["balance"] = claim_balance(s, e)
+    elif e.type in ASSET_TYPES:
+        if e.type == "claim":
+            card["balance"] = claim_balance(s, e)
         card["statements"] = statements(s, e)
     if touch_access:
         touch(s, e.key)
@@ -242,8 +244,33 @@ def neighbors(s: Session, entity_id: int, hops: int = 1, edge_types: list[str] |
     }
 
 
+def without_cards(s: Session, ex: Extraction) -> bool:
+    """An export that brought no review cards and for which none were asked for since (version 2 on)."""
+    from ..rxf.schema import stored_version
+
+    if stored_version(ex.schema_version) == 1 or ex.output.get("review_cards"):
+        return False
+    sha = (ex.input_hashes or [None])[0]
+    return not any(p.get("sha") == sha for p in s.execute(select(HumanDecision.payload).where(
+        HumanDecision.op == "make_cards", HumanDecision.revoked_at.is_(None))).scalars())
+
+
+def _placed(s: Session, ex: Extraction, listing: str) -> list[dict[str, Any]]:
+    """The items of one list of an export, each with the entity it is now (none when it was rejected)."""
+    from ..pipeline.graph import Graph
+
+    g = Graph(s)
+    keys = (ex.meta or {}).get("item_keys") or {}
+    out = []
+    for i, it in enumerate(ex.output.get(listing) or []):
+        e = g.by_key(keys[p]) if keys.get(p := f"{listing}[{i}]") else None
+        found = e is not None and e.status != "rejected"
+        out.append({**it, "key": e.key if found else None, "entity_id": e.id if found else None})
+    return out
+
+
 PER_COLUMN = 150
-TOPIC_COLUMNS = ("dataset", "method", "idea", "claim", "work")
+TOPIC_COLUMNS = (*ASSET_TYPES, "work")
 
 
 TOPIC_SCOPES = ("about", "applicable", "all")
@@ -524,7 +551,7 @@ def topic_map(s: Session, include_candidates: bool = False) -> dict[str, Any]:
     sizes = Counter(comp.values())
     order = {c: i for i, (c, n) in enumerate(sizes.most_common()) if n >= 2}
     nodes = [{"id": t, "key": topics[t].key, "name": topics[t].canonical_name, "status": topics[t].status,
-              "counts": {c: counts[t][c] for c in ("work", "applicable", "dataset", "method", "idea", "claim")}
+              "counts": {c: counts[t][c] for c in ("work", "applicable", *ASSET_TYPES)}
               if t in counts else {}, "size": size[t], "family": order.get(comp[t])} for t in ranked]
     edges = [{"src": ed.src, "dst": ed.dst, "status": ed.status} for ed in is_a]
     return {"nodes": nodes, "edges": edges, "shared": _shared_papers(s, keep, is_a), "total_topics": len(topics)}

@@ -265,6 +265,7 @@ def test_api_contract_matches_the_frontend_types(settings, library, session):
 
 def test_frontend_vocabularies_follow_the_models():
     from rhizome.db.models import EDGE_TYPES, ENTITY_TYPES
+    from rhizome.pipeline.decisions import OPS
     from rhizome.services.review import ACTIONS
 
     fe = ROOT / "frontend" / "src"
@@ -278,7 +279,8 @@ def test_frontend_vocabularies_follow_the_models():
     kinds = re.search(r"const KINDS = \[(.*?)\];", review_src).group(1)
     assert set(re.findall(r'"([a-z_]+)"', kinds)) == set(ACTIONS)
     en = json.loads((fe / "locales" / "en.json").read_text("utf-8"))
-    assert set(EDGE_TYPES) <= set(en["edge"]) and set(ENTITY_TYPES) <= set(en["type"])
+    assert set(EDGE_TYPES) <= set(en["edge"]) and set(ENTITY_TYPES) <= set(en["type"]) and set(ENTITY_TYPES) == set(en["graph"]["group"])
+    assert set(OPS) == set(en["decisions"]["op"])
     assert set(ACTIONS) <= set(en["review"]["kind"])
     for kind, actions in ACTIONS.items():
         assert set(actions) <= set(en["review"]["action"]), kind

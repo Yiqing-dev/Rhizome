@@ -18,13 +18,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
-from ..db.models import AccessLog, Edge, Entity, EntityAlias, ReviewItem, utcnow
+from ..db.models import ASSET_TYPES, AccessLog, Edge, Entity, EntityAlias, ReviewItem, utcnow
 from ..ml import get_reranker
 from ..pipeline.graph import Graph, embed_texts, entity_text, knn
 from .questions import MAX_CHARS, shared_terms, split_questions
 from .search import MAX_EVIDENCE, RERANK_TOP, Filters, search, source_works
 
-ASSET_TYPES = ("dataset", "method", "idea", "claim")
 TAU_DAYS = 30.0
 
 

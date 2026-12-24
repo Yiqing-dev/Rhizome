@@ -1,0 +1,8 @@
+# The least a version 2 export needs: a paper and one finding with its place. Synthetic.
+rxf_version: 2
+paper:
+  title: "Synthetic note on uneven settling in shallow trays"
+observations:
+  - id: o1
+    text: "Grains settle faster along the northern edge of the tray."
+    evidence: "Fig. 2, inset"

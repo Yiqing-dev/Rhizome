@@ -46,8 +46,10 @@ export function Verification({ v }: { v: Evidence["verification"] }) {
 export function EvidenceItem({ v, name }: { v: Evidence; name?: string }) {
   const { t } = useTranslation();
   const statement = v.source_kind === "claim_statement";
+  // a question is only the way it was found: what is shown is what the paper says, and its limits
+  const asked = v.source_kind === "question";
   // the claim's own wording is the title already
-  const body = statement ? (v.boundary ?? "") : snippetOf(v, " · ");
+  const body = asked ? (v.boundary ?? "") : statement ? (v.boundary ?? "") : snippetOf(v, " · ");
   return (
     <li className={`found ${v.stance === "contradicts" ? "against" : ""}`}>
       <span className="tags small">
@@ -59,8 +61,9 @@ export function EvidenceItem({ v, name }: { v: Evidence; name?: string }) {
         <Verification v={v.verification} />
         <a className="from" href={href(`entity/${v.work_id}`)}>{v.title}{v.year ? ` (${v.year})` : ""}</a>
       </span>
-      {statement && v.statement && v.statement !== name && <span className="small"><Marked text={v.statement} terms={v.terms} /></span>}
-      {body && <span className="small">{statement && <span className="muted">{t("review.limits")}: </span>}<Marked text={body} terms={v.terms} /></span>}
+      {asked && <span className="small">“<Marked text={v.question ?? v.snippet} terms={v.terms} />”</span>}
+      {(statement || asked) && v.statement && v.statement !== name && <span className="small"><Marked text={v.statement} terms={asked ? [] : v.terms} /></span>}
+      {body && <span className="small">{(statement || asked) && <span className="muted">{t("review.limits")}: </span>}<Marked text={body} terms={v.terms} /></span>}
       <Context v={v} />
     </li>
   );

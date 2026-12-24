@@ -1039,11 +1039,12 @@ def gc() -> None:
 # ---- rxf -------------------------------------------------------------------------------------------
 
 @rxf_app.command("schema")
-def rxf_schema(output: Optional[Path] = typer.Option(None, "-o")) -> None:
+def rxf_schema(output: Optional[Path] = typer.Option(None, "-o"),
+               version: int = typer.Option(1, "--version", min=1, max=2, help="Version of the format")) -> None:
     """Print (or write) the RXF JSON Schema."""
     from .rxf.schema import json_schema
 
-    text = json.dumps(json_schema(), indent=2, ensure_ascii=False) + "\n"
+    text = json.dumps(json_schema(version), indent=2, ensure_ascii=False) + "\n"
     if output:
         output.write_text(text, encoding="utf-8")
     else:
@@ -1067,11 +1068,12 @@ def rxf_validate(files: list[Path]) -> None:
 
 
 @rxf_app.command("instructions")
-def rxf_instructions(lang: Optional[str] = None) -> None:
+def rxf_instructions(lang: Optional[str] = None,
+                     version: int = typer.Option(1, "--version", min=1, max=2, help="Version of the format")) -> None:
     """Print the export instructions to paste into the Claude / ChatGPT Project."""
     from .rxf.guide import instructions
 
-    typer.echo(instructions(lang))
+    typer.echo(instructions(lang, version))
 
 
 # ---- settings / models -------------------------------------------------------------------------

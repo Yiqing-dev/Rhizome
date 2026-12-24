@@ -14,6 +14,7 @@ import yaml
 
 from ..i18n import _
 from .repair import repair as _repair
+from . import v1, v2
 from .schema import SCHEMAS, RxfDocument, declared_ids, json_schema, reference_problems
 
 # a fenced block (``` or ~~~, any info string) anywhere in the text: chat clients wrap exports in
@@ -27,7 +28,8 @@ class ValidationProblem:
     path: str
     message: str
     # unexpected_field | missing_field | bad_value | bad_type | bad_reference | not_a_node | duplicate_id
-    # | yaml | other ; `field` / `value` feed the grouped report
+    # | wrong_reference | self_reference | empty | too_long | yaml | other
+    # `field` / `value` feed the grouped report
     kind: str = "other"
     field: str | None = None
     value: str | None = None
@@ -123,6 +125,9 @@ def _problems(err: jsonschema.ValidationError) -> list[ValidationProblem]:
     """One structured problem per cause (an object with three unknown keys gives three)."""
     path = list(err.absolute_path)
     v, inst = err.validator, err.instance
+    if "propertyNames" in err.absolute_schema_path:  # field_origins: a name that is no field of the item
+        return [ValidationProblem(_path(path), err.message, "unexpected_field", field=str(inst),
+                                  value=", ".join(_enum_of(err.schema or {})))]
     if v == "additionalProperties" and isinstance(inst, dict):
         allowed = set((err.schema or {}).get("properties", {}))
         return [ValidationProblem(_path(path), err.message, "unexpected_field", field=str(k))
@@ -146,6 +151,10 @@ def _problems(err: jsonschema.ValidationError) -> list[ValidationProblem]:
         req = (err.schema or {}).get("required") or []
         expected = str(err.validator_value) + (f" with {', '.join(req)}" if req else "")
         return [ValidationProblem(_path(path), err.message, "bad_type", field=name, value=expected)]
+    if v in ("minLength", "maxLength", "maxItems"):  # of a list's item: the list is the field
+        name = name or next((str(p) for p in reversed(path) if not isinstance(p, int)), None)
+        return [ValidationProblem(_path(path), err.message, "empty" if v == "minLength" else "too_long", field=name,
+                                  value=str(err.validator_value))]
     if v == "enum":
         return [ValidationProblem(_path(path), err.message, "bad_value", field=name,
                                   value=", ".join(str(x) for x in err.validator_value))]
@@ -186,7 +195,8 @@ def load_rxf(text: str, repair: bool = False) -> LoadResult:
         version = data["rxf_version"] = int(version)
         applied.append("rxf_version_type")
     if version not in SCHEMAS:
-        return LoadResult(None, data, [ValidationProblem("rxf_version", _("rxf.unknown_version", version=repr(version)),
+        return LoadResult(None, data, [ValidationProblem("rxf_version", _("rxf.unknown_version", version=repr(version),
+                                                                             supported=", ".join(map(str, SCHEMAS))),
                                                          "other", field="rxf_version")])
     if repair:
         data, more = _repair(data)
@@ -245,7 +255,14 @@ _KNOWN = {
     ("assets.ideas.*", "unexpected_field", "transfer_barrier"): "rxf.fix.transfer",
     ("assets.ideas.*.transfer", "bad_type", "transfer"): "rxf.fix.transfer",
     ("claims.*", "missing_field", "evidence"): "rxf.fix.claim_evidence",
+    ("assets", "unexpected_field", "observations"): "rxf.fix.move_observations",
 }
+# fields version 1 does not have: the file means version 2
+for _place, _old, _new in (("(root)", v1.RxfDocument, v2.RxfDocument), ("claims.*", v1.Claim, v2.Claim),
+                           ("assets.datasets.*", v1.Dataset, v2.Dataset), ("assets.methods.*", v1.Method, v2.Method),
+                           ("assets.ideas.*", v1.Idea, v2.Idea), ("issues.*", v1.Issue, v2.Issue),
+                           ("user_insights.*", v1.UserInsight, v2.UserInsight)):
+    _KNOWN.update({(_place, "unexpected_field", f): "rxf.fix.needs_v2" for f in _new.model_fields if f not in _old.model_fields})
 
 
 def _pattern(path: str) -> str:
@@ -294,9 +311,12 @@ def _describe(g: dict[str, Any]) -> tuple[str, str | None]:
     kind, f, vals = g["kind"], g["field"] or "", g["values"]
     if kind == "transfer":
         return _("rxf.problem.transfer", values=", ".join(vals)), _("rxf.fix.transfer", field="transfer")
-    if kind in ("unexpected_field", "missing_field", "bad_reference", "not_a_node", "duplicate_id"):
+    if kind in ("unexpected_field", "missing_field", "bad_reference", "not_a_node", "duplicate_id", "wrong_reference",
+                "self_reference", "empty", "too_long"):
         what = _(f"rxf.problem.{kind}", field=f, values=", ".join(vals))
         hint = _KNOWN.get((g["pattern"], kind, f), f"rxf.fix.{kind}")
+        if g["pattern"].endswith(".field_origins"):
+            return what, _("rxf.fix.origin_field", values=vals[0] if vals else "")
         if kind == "missing_field" and vals and hint == "rxf.fix.missing_field":
             hint = "rxf.fix.missing_field_values"
         return what, _(hint, field=f, values=" | ".join(vals))
@@ -309,7 +329,7 @@ def _describe(g: dict[str, Any]) -> tuple[str, str | None]:
 
 
 def error_report(filename: str, problems: list[ValidationProblem], repairable: list[str] | None = None,
-                 known_ids: list[str] | None = None) -> str:
+                 known_ids: list[str] | None = None, version: int = 1) -> str:
     groups = _merge_known(group_problems(problems))
     lines = [_("rxf.report_title", file=filename), _("rxf.report_summary", problems=len(problems), causes=len(groups)), ""]
     for g in groups:
@@ -323,7 +343,7 @@ def error_report(filename: str, problems: list[ValidationProblem], repairable: l
         lines += ["", _("rxf.report_known_ids", ids=", ".join(known_ids))]
     lines += ["", _("rxf.report_hint")]
     if len(groups) >= 4:  # many causes: the model is better off re-reading the skeleton
-        lines.append(_("rxf.report_skeleton"))
+        lines.append(_("rxf.report_skeleton") if version == 1 else _("rxf.report_skeleton_version", version=version))
     if repairable:
         lines += ["", _("rxf.report_repairable", fixes="; ".join(_(f"rxf.repair.{c}") for c in repairable),
                         file=filename)]
@@ -331,4 +351,5 @@ def error_report(filename: str, problems: list[ValidationProblem], repairable: l
 
 
 def report_for(filename: str, res: LoadResult) -> str:
-    return error_report(filename, res.problems, res.repairable, res.known_ids)
+    version = (res.data or {}).get("rxf_version")
+    return error_report(filename, res.problems, res.repairable, res.known_ids, version if version in SCHEMAS else 1)

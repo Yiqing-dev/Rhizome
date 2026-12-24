@@ -12,7 +12,7 @@ import copy
 from typing import Any
 
 # code -> what it fixes (codes are stable: they are stored in L1 meta and used as i18n keys)
-REPAIRS = ("transfer_flattened", "topic_new_flag")
+REPAIRS = ("transfer_flattened", "topic_new_flag", "observations_moved")
 
 _TRANSFER_KEYS = ("type", "to", "barrier")
 
@@ -25,6 +25,8 @@ def repair(data: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
         applied.append("transfer_flattened")
     if _fix_topic_new(out):
         applied.append("topic_new_flag")
+    if _fix_observations(out):
+        applied.append("observations_moved")
     return out, applied
 
 
@@ -62,3 +64,13 @@ def _fix_topic_new(d: dict[str, Any]) -> bool:
             t.pop("new")
             changed = True
     return changed
+
+
+def _fix_observations(d: dict[str, Any]) -> bool:
+    """Version 2: observations written under assets belong at the top level."""
+    assets = d.get("assets")
+    if d.get("rxf_version") != 2 or not isinstance(assets, dict) or not isinstance(assets.get("observations"), list) \
+            or d.get("observations"):
+        return False
+    d["observations"] = assets.pop("observations")
+    return True

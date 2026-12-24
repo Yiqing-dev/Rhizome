@@ -201,7 +201,7 @@ def _run_batch(s: Session, batch: str, prog: dict[str, Any], only: list[str] | N
                 s.commit()
                 out.update(ok=True, work_key=res.work_key, work_id=res.work_id, duplicate=res.duplicate,
                            repairs=res.repairs, related=res.related[:5], existing_exports=res.existing_exports,
-                           replaced=res.replaced)
+                           replaced=res.replaced, **_offer(s, res))
                 (d / name).unlink(missing_ok=True)  # kept in raw/ now; only failures stay staged
                 if pdf_of.get(name):
                     (d / pdf_of[name]).unlink(missing_ok=True)
@@ -226,6 +226,15 @@ def _run_batch(s: Session, batch: str, prog: dict[str, Any], only: list[str] | N
     CANCELLED.discard(batch)
     ok = sum(1 for r in prog["results"].values() if r.get("ok"))
     return {"batch": batch, "ok": ok, "failed": len(prog["results"]) - ok, "cancelled": cancelled, "remaining": len(remaining)}
+
+
+def _offer(s: Session, res: Any) -> dict[str, Any]:
+    """What the import can still do for this file when the user wants it: cards for an export without."""
+    from ..db.models import Extraction
+    from .views import without_cards
+
+    ex = s.get(Extraction, res.extraction_id) if res.extraction_id else None
+    return {"rxf_sha": (ex.input_hashes or [None])[0], "without_cards": True} if ex is not None and without_cards(s, ex) else {}
 
 
 def cancel(s: Session, batch: str) -> dict[str, Any]:

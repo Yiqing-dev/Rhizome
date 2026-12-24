@@ -82,6 +82,45 @@ msgstr "The file is too large."
 msgid "doc.unreadable"
 msgstr "The file is damaged or cannot be read."
 
+msgid "rxf.fix.empty"
+msgstr "write the content, or leave {field} out where it is optional."
+
+msgid "rxf.fix.move_observations"
+msgstr "move observations to the top level of the document (beside claims and assets)."
+
+msgid "rxf.fix.needs_v2"
+msgstr "{field} belongs to RXF version 2: write rxf_version: 2 and follow the v2 instructions (rhz rxf instructions --version 2)."
+
+msgid "rxf.fix.origin_field"
+msgstr "field_origins may only name fields of the same item: {values}."
+
+msgid "rxf.fix.self_reference"
+msgstr "remove the reference to the item itself."
+
+msgid "rxf.fix.too_long"
+msgstr "shorten it; keep the most useful part."
+
+msgid "rxf.fix.wrong_reference"
+msgstr "point it at an item of the kind after the arrow, or leave the reference out."
+
+msgid "rxf.problem.empty"
+msgstr "{field} must not be empty"
+
+msgid "rxf.problem.self_reference"
+msgstr "refers to itself: {values}"
+
+msgid "rxf.problem.too_long"
+msgstr "{field} is too long (at most {values})"
+
+msgid "rxf.problem.wrong_reference"
+msgstr "refers to an item of the wrong kind: {values}"
+
+msgid "rxf.repair.observations_moved"
+msgstr "move observations from assets to the top level"
+
+msgid "rxf.report_skeleton_version"
+msgstr "Several parts are off: re-read the skeleton first (rhz rxf instructions --version {version}, or the rhz_rxf_guide tool with version={version} in Claude) and export again from it."
+
 msgid "rxf.yaml_error"
 msgstr "YAML could not be parsed: {detail}"
 
@@ -89,7 +128,7 @@ msgid "rxf.not_mapping"
 msgstr "The document must be a YAML mapping (key: value) at the top level."
 
 msgid "rxf.unknown_version"
-msgstr "Unknown or missing rxf_version: {version}. Supported: 1."
+msgstr "Unknown or missing rxf_version: {version}. Supported: {supported}."
 
 msgid "rxf.report_title"
 msgstr "RXF validation failed: {file}"
@@ -143,7 +182,7 @@ msgid "rxf.fix.missing_field"
 msgstr "add {field}."
 
 msgid "rxf.fix.bad_reference"
-msgstr "links_to / about may only contain ids declared in this file (ids of topics, claims, datasets, methods, ideas, user_insights), not names or ids from other files."
+msgstr "links_to / about may only contain ids declared in this file (ids of topics, claims, datasets, methods, ideas, observations, user_insights), not names or ids from other files."
 
 msgid "rxf.fix.not_a_node"
 msgstr "refer to the id of a claim, method, dataset, idea, topic or another user_insight instead."

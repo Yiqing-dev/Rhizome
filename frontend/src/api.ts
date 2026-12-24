@@ -81,7 +81,9 @@ export function changed(): void {
   window.dispatchEvent(new Event("rhz:changed"));
 }
 
-export type EntityType = "work" | "dataset" | "method" | "idea" | "claim" | "topic" | "organism" | "modality";
+export type EntityType = "work" | "dataset" | "method" | "idea" | "claim" | "observation" | "topic" | "organism" | "modality";
+/** Who something comes from: the paper, a model, or the user. */
+export type Origin = "paper" | "model" | "user";
 
 export interface Source { work_id: number; title: string; year: number | null; edge: string; evidence: string | null }
 export interface Hit {
@@ -106,6 +108,14 @@ export interface Evidence {
   verification: "unverified" | "located" | "checked" | "disputed"; relevance: number | null; field?: string;
   boundary?: string | null; evidence?: string | null; evidence_type?: string | null; stance?: "supports" | "contradicts";
   logic_jump?: boolean; statement?: string | null; via?: string | null;
+  /** Found by a question it answers; `statement`, `boundary` and `evidence` are then the item's own. */
+  question?: string;
+}
+export interface ItemField { name: string; values: string[]; origin: Origin | null }
+/** Everything one paper says about an asset in one place of its export. */
+export interface Statement extends Evidence {
+  fields: ItemField[]; questions: string[]; source_sha: string | null;
+  document: { link_key: string; name: string; mime: string | null } | null;
 }
 /** A passage of a document. It has a `result_key`, no entity id: it is not an asset. */
 export interface PassageHit extends Evidence { kind: "passage"; result_key: string; role: DocumentRole; file: string | null; folded: string[] }
@@ -149,6 +159,9 @@ export interface ExportView {
   extraction_id: number; depth: string; prompt_version: string | null; created_at: string; tldr: string[];
   claims: { text: string; evidence_type: string; evidence: string; boundary?: string; logic_jump?: boolean }[];
   issues: { severity: string; location?: string; text: string; test?: string }[];
+  observations: { text: string; evidence: string; origin: Origin; context?: string | null; significance?: string | null;
+    interpretation_origin?: Origin | null; entity_id: number | null; key: string | null }[];
+  schema_version: string; sha: string | null; without_cards: boolean;
   user_insights: { text: string; links_to: string[]; key?: string; entity_id?: number; name?: string; edited?: boolean }[];
   suspect: string[]; raw: string | null; has_pdf: boolean; report?: string | null; reader?: { model?: string } | null;
 }
@@ -156,7 +169,7 @@ export interface Card extends Hit {
   attrs: Record<string, any>; aliases: { alias: string; lang: string; source: string }[];
   edges: Record<string, EdgeView[]>; edge_counts?: Record<string, number>; created_at: string;
   work?: { openalex_id: string | null; dois: string[]; year: number | null; tier: number } | null;
-  exports?: ExportView[]; balance?: ClaimBalance; documents?: DocumentView[]; statements?: Evidence[];
+  exports?: ExportView[]; balance?: ClaimBalance; documents?: DocumentView[]; statements?: Statement[];
 }
 export interface SidePaper { work_id: number; paper: string; year: number | null; strength: string | null }
 /** One paper for or against a claim. `states` is the opposing claim it makes, if it makes one. */
@@ -190,11 +203,11 @@ export interface TopicOverview {
   };
   disagreements: Disagreement[];
 }
+export type TopicColumn = "dataset" | "method" | "idea" | "claim" | "observation" | "work";
 export interface TopicPage {
   scope: TopicScope;
   topic: Hit & { attrs: Record<string, any> }; children: Hit[]; parents: Hit[]; subtree_size: number;
-  columns: Record<"dataset" | "method" | "idea" | "claim" | "work", TopicItem[]>;
-  totals: Record<"dataset" | "method" | "idea" | "claim" | "work", number>; limit: number;
+  columns: Record<TopicColumn, TopicItem[]>; totals: Record<TopicColumn, number>; limit: number;
   ai?: { enabled: boolean; last_run: OrganiseRun | null };
 }
 export interface ReviewItem {
@@ -211,6 +224,7 @@ export interface OrganiseRun { summary?: string; queued?: number; by_what?: Reco
 export interface ImportResult {
   name: string; ok?: boolean; work_key?: string; work_id?: number; duplicate?: boolean; repairs?: string[];
   related?: { work_id: number; title: string; via: { dimension: string }[] }[]; report?: string | null; repairable?: string[];
+  rxf_sha?: string; without_cards?: boolean;  // it brought no review cards: they can be asked for
   existing_exports?: number[]; replaced?: number[];  // the paper was in the library before: its earlier exports (kept / retracted)
 }
 export interface ImportProgress {
@@ -355,7 +369,7 @@ export const api = {
   readForce: (jobId: number) => req<JobView>("POST", `/read/${jobId}/force`),
   setSecret: (name: string, value: string | null) => req<{ name: string; source: "env" | "keyring" | null }>("POST", "/settings/secret", { name, value }),
   vocab: (includeCandidates = true, mark = false) => req<string>("GET", "/vocab", undefined, { include_candidates: includeCandidates, mark }),
-  rxfInstructions: (lang: string) => req<string>("GET", "/rxf/instructions", undefined, { lang }),
+  rxfInstructions: (lang: string, version: number) => req<string>("GET", "/rxf/instructions", undefined, { lang, version }),
   system: () => req<SystemInfo>("GET", "/system"),
   openFolder: (target: "data" | "inbox" | "logs" | "models" | "backups") => req<{ opened: string }>("POST", `/system/open/${target}`),
   backupNow: () => req<BackupStatus & { path: string | null }>("POST", "/system/backup"),

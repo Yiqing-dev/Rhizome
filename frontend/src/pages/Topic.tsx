@@ -8,7 +8,7 @@ import { EntityLink, Loading, TypeBadge } from "../components/common";
 import { useJob, useLoad } from "../hooks";
 import { href, go } from "../router";
 
-const COLUMNS = ["dataset", "method", "idea", "claim", "work"] as const;
+const COLUMNS = ["dataset", "method", "idea", "claim", "observation", "work"] as const;
 const ROLES = ["proposes", "uses", "produces", "evaluates"];
 const SCOPES = ["about", "applicable", "all"] as const;
 

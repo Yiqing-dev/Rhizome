@@ -14,7 +14,8 @@ from ..db.models import KV, Edge, Entity, Extraction, ReviewCard, Work, utcnow
 from ..external.ids import effective_database, normalize_biotools, normalize_doi, normalize_repo, normalize_zenodo
 from ..i18n import _
 from ..inference.cache import cached, can_ask, judged
-from ..rxf.schema import RxfDocument, parse_stored, uses_ids
+from ..rxf import v1, v2
+from ..rxf.schema import Document, parse_stored, stored_version, uses_ids
 from ..text import alias_default, norm, sha256
 from .canonicalize import free_key, is_user, link_contradiction, resolve_claim, resolve_free, resolve_modality, resolve_organism
 from .graph import Graph, embed_texts, knn, rerank
@@ -88,6 +89,21 @@ def resolve_work(g: Graph, *, openalex_id: str | None, doi: str | None, title: s
 
 # ---- RXF -----------------------------------------------------------------------------
 
+# What a paper says about a shared dataset or method beyond describing it: its assumptions, its limits, what
+# it could validate. It stays with the paper's statement (evidence_index) and never overwrites the
+# entity, which several papers share.
+PER_PAPER = {f for new, old in ((v2.Dataset, v1.Dataset), (v2.Method, v1.Method))
+             for f in new.model_fields if f not in old.model_fields}
+
+
+def observation_key(doc: Document, text: str, evidence: str) -> str:
+    """An observation is of one paper: the same words with another place, or in another paper, are
+    another observation. The paper is named as its export names it, so the key does not depend on
+    what else the library knows about it."""
+    paper = normalize_doi(doc.paper.doi) if doc.paper.doi else norm(doc.paper.title)
+    return f"observation:{sha256(chr(10).join((paper, norm(text), norm(evidence))))[:20]}"
+
+
 def _strength(evidence_type: str, logic_jump: bool) -> str:
     if logic_jump or evidence_type == "speculative":
         return "weak"
@@ -108,7 +124,7 @@ def _materialize_rxf(g: Graph, ex: Extraction) -> Materialized:
         g.alias_lang = None
 
 
-def _materialize_doc(g: Graph, ex: Extraction, doc: RxfDocument) -> Materialized:
+def _materialize_doc(g: Graph, ex: Extraction, doc: Document) -> Materialized:
     meta = ex.meta or {}
     checks: dict[str, str] = meta.get("checks", {})
     p = doc.paper
@@ -227,12 +243,26 @@ def _materialize_doc(g: Graph, ex: Extraction, doc: RxfDocument) -> Materialized
         if transfer and (r.entity.attrs or {}).get("transfer") != transfer and topic is not None:
             g.update_attrs(r.entity, transfer=transfer)
             g.reindex(r.entity)
-        edge(work, r.entity, "proposes", attrs={"origin": idea.origin})
+        edge(work, r.entity, "proposes", evidence=idea.evidence, attrs={"origin": idea.origin})
         remember(f"assets.ideas[{i}]", idea, r.entity)
         if topic is not None:
             edge(r.entity, topic, "applicable_to", attrs={"transfer_type": idea.transfer.type,
                                                           "barrier": idea.transfer.barrier})
         out.assets.append(r.entity)
+
+    observed = []
+    for i, o in enumerate(doc.observations):
+        key = observation_key(doc, o.text, o.evidence)
+        oe = g.by_key(key)
+        about = {"origin": o.origin, **({"context": o.context} if o.context else {})}
+        if oe is None:
+            oe = g.create("observation", key, o.text, attrs=about)
+        elif g.fill_attrs(oe, about):
+            g.reindex(oe)
+        edge(work, oe, "records", evidence=o.evidence, attrs={"origin": o.origin})
+        remember(f"observations[{i}]", o, oe)
+        observed.append((o, oe))
+        out.assets.append(oe)
 
     # user insights: create all first, so an insight may link to another insight of the same file
     insights = []
@@ -249,7 +279,7 @@ def _materialize_doc(g: Graph, ex: Extraction, doc: RxfDocument) -> Materialized
         names: list[str] = []
         unresolved: list[str] = []
         for target in ins.links_to:
-            hit = lookup(target, ("topic", "method", "dataset", "idea", "claim", "work"))
+            hit = lookup(target, ("topic", "method", "dataset", "idea", "claim", "observation", "work"))
             if hit is None or hit.id == me.id:
                 unresolved.append(target)
                 continue
@@ -260,25 +290,32 @@ def _materialize_doc(g: Graph, ex: Extraction, doc: RxfDocument) -> Materialized
         g.update_attrs(me, links=sorted(set((me.attrs or {}).get("links", [])) | set(links)),
                        link_names=sorted(set((me.attrs or {}).get("link_names", [])) | set(names)),
                        links_unresolved=unresolved)
+    for o, oe in observed:
+        for target in o.links_to:
+            hit = lookup(target, ())
+            if hit is not None and hit.id != oe.id:
+                edge(oe, hit, "applicable_to" if hit.type == "topic" else "relates_to", attrs={"origin": o.origin})
     # which entity each insight became, so the paper card can show and edit the current wording
     ex.meta = {**meta, "insight_keys": [me.key for _, me in insights], "item_keys": places}
 
-    if doc.depth == "deep":
-        _make_cards(g, doc, work, out.assets, lookup, dropped=lambda ref: by_id and ref in ids and ids[ref] is None)
+    # since version 2 no cards means none: they are only added when the user asks for it (fill_cards)
+    v1 = stored_version(ex.schema_version) == 1
+    if doc.depth == "deep" or (doc.review_cards and not v1):
+        _make_cards(g, doc, work, out.assets if v1 else [], lookup, dropped=lambda ref: by_id and ref in ids and ids[ref] is None)
     g.reindex(work)  # attrs (tldr, depth) were attached after create(); index the final text
     return out
 
 
-def items_of(doc: RxfDocument):
+def items_of(doc: Document):
     """(listing, position, item) of everything in an export that becomes an entity."""
     for listing, items in (("topics", doc.topics), ("claims", doc.claims), ("assets.datasets", doc.assets.datasets),
                            ("assets.methods", doc.assets.methods), ("assets.ideas", doc.assets.ideas),
-                           ("user_insights", doc.user_insights)):
+                           ("observations", doc.observations), ("user_insights", doc.user_insights)):
         for i, it in enumerate(items):
             yield listing, i, it
 
 
-def locate_items(g: Graph, doc: RxfDocument, meta: dict[str, Any]) -> dict[str, str | None]:
+def locate_items(g: Graph, doc: Document, meta: dict[str, Any]) -> dict[str, str | None]:
     """Which entity each item of an export already taken in became, for exports from before that was
     recorded: the lookups materialisation starts with (id, then name, then key), nothing created and no
     neighbour asked. An item whose name is no longer known is left out."""
@@ -296,6 +333,8 @@ def locate_items(g: Graph, doc: RxfDocument, meta: dict[str, Any]) -> dict[str, 
             e = free("claim", it.text)
         elif listing in ("assets.ideas", "user_insights"):
             e = free("idea", it.text)
+        elif listing == "observations":
+            e = g.by_key(observation_key(doc, it.text, it.evidence))
         elif listing == "assets.datasets":
             acc = (it.accession or "").strip()
             if acc and checks.get(acc) in ("not_found", "bad_format"):
@@ -315,7 +354,7 @@ def locate_items(g: Graph, doc: RxfDocument, meta: dict[str, Any]) -> dict[str, 
 
 
 def _dataset(g: Graph, d, checks: dict[str, str], authoritative: bool = False) -> Entity | None:
-    attrs = {k: v for k, v in d.model_dump().items() if k not in ("id", "role", "evidence") and v is not None}
+    attrs = {k: v for k, v in d.model_dump(exclude=PER_PAPER).items() if k not in ("id", "role", "evidence") and v is not None}
     if d.accession:
         raw_acc = d.accession.strip()
         if checks.get(raw_acc) in ("not_found", "bad_format"):
@@ -345,7 +384,7 @@ def _dataset(g: Graph, d, checks: dict[str, str], authoritative: bool = False) -
 
 
 def _method(g: Graph, m, checks: dict[str, str], authoritative: bool = False) -> Entity | None:
-    attrs = {k: v for k, v in m.model_dump().items()
+    attrs = {k: v for k, v in m.model_dump(exclude=PER_PAPER).items()
              if k not in ("id", "role", "evidence", "extends") and v not in (None, [])}
     bt = normalize_biotools(m.biotools) if m.biotools else None
     if bt:
@@ -542,30 +581,57 @@ def reconcile_cards(g: Graph) -> dict[str, int]:
 PENDING_CARDS = "cards_pending"  # KV: [asset key, work key] pairs whose model card the make_cards job owes
 
 
-def _make_cards(g: Graph, doc: RxfDocument, work: Entity, assets: list[Entity], lookup, dropped=lambda ref: False) -> None:
-    """Cards the export wrote, then one per remaining asset: a remembered model answer, else a
-    template now and the model later (the ``make_cards`` job), so an import never waits on it."""
+def _make_cards(g: Graph, doc: Document, work: Entity, assets: list[Entity], lookup, dropped=lambda ref: False) -> None:
+    """Cards the export wrote, then one per remaining asset."""
     covered: set[str] = set()
     for rc in doc.review_cards:
-        target = lookup(rc.about, ("method", "dataset", "idea", "claim", "topic")) if rc.about else None
+        target = lookup(rc.about, ("method", "dataset", "idea", "claim", "observation", "topic")) if rc.about else None
         if target is None and rc.about and dropped(rc.about):
             continue  # about a fabricated accession that was not stored: no card about the paper instead
         target = target or work
         covered.add(target.key)
         upsert_card(g, target.key, rc.q, rc.a, "rxf", priority=10 if target.attrs.get("origin") == "user" else 0)
+    _generate_cards(g, work, [e for e in assets if e.key not in covered])
+
+
+def export_assets(g: Graph, ex: Extraction) -> list[Entity]:
+    """The assets one export brought, as they are now."""
+    keys = [k for path, k in ((ex.meta or {}).get("item_keys") or {}).items() if k and not path.startswith("topics")]
+    found = [e for k in keys if (e := g.by_key(k)) is not None and e.status != "rejected"]
+    return list({e.id: e for e in found}.values())
+
+
+def fill_cards(g: Graph, ex: Extraction) -> bool:
+    """One card for each asset of this export that has none, on the user's word."""
+    work = g.by_key(ex.work_key or "")
+    assets = export_assets(g, ex)
+    have = set(g.s.execute(select(ReviewCard.entity_key).where(ReviewCard.entity_key.in_([e.key for e in assets]),
+                                                              ReviewCard.origin == "rxf")).scalars())
+    if work is None:
+        return False
+    return _generate_cards(g, work, [e for e in assets if e.key not in have]) > 0
+
+
+def _generate_cards(g: Graph, work: Entity, assets: list[Entity]) -> int:
+    """A remembered model answer, else a template now and the model later (the ``make_cards`` job), so
+    an import never waits on it. Returns how many assets have or will have one."""
+    made: set[str] = set()
     deferred: list[list[str]] = []
     ask = can_ask()
     for e in assets:
-        if e.key in covered or e.type == "claim" or (e.attrs or {}).get("no_cards"):
+        if e.type in ("claim", "observation") or (e.attrs or {}).get("no_cards"):
             continue
         prio = _card_priority(e)
         qa = cached(g.s, "make_card", _card_context(e, work))
         if qa:
             upsert_card(g, e.key, qa[0], qa[1], "local_llm", priority=prio)
+            made.add(e.key)
             continue
         qa = template_card(e, work)
         if qa:
             upsert_card(g, e.key, qa[0], qa[1], "template", priority=prio)
+        if qa or ask:
+            made.add(e.key)
         if ask:
             deferred.append([e.key, work.key])
     if deferred:
@@ -573,6 +639,7 @@ def _make_cards(g: Graph, doc: RxfDocument, work: Entity, assets: list[Entity], 
 
         _set_pending_cards(g.s, _pending_cards(g.s) + [d for d in deferred if d not in _pending_cards(g.s)])
         jobs.enqueue(g.s, "make_cards", {})
+    return len(made)
 
 
 def _card_priority(e: Entity) -> int:

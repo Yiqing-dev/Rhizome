@@ -1,0 +1,18 @@
+# Every reference below is wrong: a missing id, a claim list that names a dataset, a transfer to a
+# method, an observation that points at itself, and an id used twice.
+rxf_version: 2
+paper: {title: "Synthetic paper with broken references"}
+claims:
+  - {id: c1, text: "A holds.", evidence_type: causal, evidence: "Fig. 1"}
+  - {id: c1, text: "B holds.", evidence_type: causal, evidence: "Fig. 2"}
+observations:
+  - {id: o1, text: "C was seen.", evidence: "Fig. 3", links_to: [o1, d9]}
+assets:
+  datasets:
+    - {id: d1, name: "Set one"}
+  methods:
+    - {id: m1, name: "ToyRank"}
+  ideas:
+    - {id: i1, text: "Use D elsewhere.", transfer: {type: cross-problem, to: m1}}
+issues:
+  - {id: x1, severity: minor, text: "E is unclear.", affected_claims: [d1]}

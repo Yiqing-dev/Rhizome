@@ -57,6 +57,8 @@ def entity_text(e: Entity) -> str:
         parts += [str(t[k]) for k in ("type", "to", "barrier") if t.get(k)]
     elif e.type == "claim":
         parts += [a["boundary"]] if a.get("boundary") else []
+    elif e.type == "observation":
+        parts += [a["context"]] if a.get("context") else []
     elif e.type == "topic":
         parts += [a.get("definition") or ""] + list(a.get("examples", []))
     return "\n".join(p for p in parts if p)
@@ -537,7 +539,7 @@ class Graph:
         e = self.s.execute(select(Entity).where(Entity.external_id == ref).order_by(Entity.id)).scalars().first()
         if e is not None:
             return e
-        for etype in ("work", "dataset", "method", "topic", "idea", "claim", "organism", "modality"):
+        for etype in ("work", "dataset", "method", "topic", "idea", "claim", "observation", "organism", "modality"):
             e = self.by_alias(etype, ref)
             if e is not None:
                 return e

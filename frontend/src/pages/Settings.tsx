@@ -98,16 +98,19 @@ export default function SettingsPage() {
 
   const instrLang = () => (i18n.language.startsWith("zh") ? "zh_CN" : "en");
 
+  const [rxfVersion, setRxfVersion] = useState(1);
+  const instrName = () => `rhizome-export-instructions${rxfVersion > 1 ? `-v${rxfVersion}` : ""}.${instrLang()}.md`;
+
   async function downloadInstructions() {
-    save(await api.rxfInstructions(instrLang()), `rhizome-export-instructions.${instrLang()}.md`, "text/markdown");
+    save(await api.rxfInstructions(instrLang(), rxfVersion), instrName(), "text/markdown");
   }
 
   async function copyInstructions() {
-    const text = await api.rxfInstructions(instrLang());
+    const text = await api.rxfInstructions(instrLang(), rxfVersion);
     try {
       await navigator.clipboard.writeText(text);
     } catch {
-      save(text, `rhizome-export-instructions.${instrLang()}.md`, "text/markdown");  // clipboard blocked
+      save(text, instrName(), "text/markdown");  // clipboard blocked
     }
     setCopied(true);
     setTimeout(() => setCopied(false), 2500);
@@ -204,6 +207,11 @@ export default function SettingsPage() {
           <section className="panel" id="project-setup">
             <h2>{t("settings.project")}</h2>
             <p className="hint">{t("settings.project_hint")}</p>
+            <label>{t("settings.rxf_version")}
+              <select value={rxfVersion} onChange={(e) => setRxfVersion(Number(e.target.value))}>
+                {[1, 2].map((v) => <option key={v} value={v}>{t(`settings.rxf_v${v}`)}</option>)}
+              </select>
+            </label>
             <div className="row wrap">
               <button className="primary" onClick={copyInstructions}>{copied ? t("settings.copied") : t("settings.project_copy")}</button>
               <button onClick={downloadInstructions}>{t("settings.project_download")}</button>

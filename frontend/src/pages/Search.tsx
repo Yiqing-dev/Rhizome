@@ -7,10 +7,10 @@ import { PassageRow } from "../components/SourceExcerpt";
 import { SearchIcon } from "../components/icons";
 import { go } from "../router";
 
-const TYPES = ["work", "dataset", "method", "idea", "claim", "topic"];
-const ROLES = ["", "proposes", "uses", "produces", "evaluates", "supports", "contradicts"];
+const TYPES = ["work", "dataset", "method", "idea", "claim", "observation", "topic"];
+const ROLES = ["", "proposes", "uses", "produces", "evaluates", "supports", "contradicts", "records"];
 const PAGE = 20;
-const ADVANCED = ["organism", "modality", "year_min", "year_max", "edge_type", "logic_jump"];
+const ADVANCED = ["organism", "modality", "year_min", "year_max", "edge_type", "logic_jump", "no_topic"];
 const SCOPES: SearchScope[] = ["assets", "reports", "source", "all"];
 const ROLES_IN: Record<SearchScope, string[]> = {
   assets: [], reports: ["report", "open_report"], source: ["main", "supplement"], all: ["report", "open_report", "main", "supplement"],
@@ -128,6 +128,9 @@ export default function SearchPage({ query }: { query: URLSearchParams }) {
               <option value="false">{t("search.without_jump")}</option>
             </select>
           )}
+          <label className={`chip ${form.no_topic ? "on" : ""}`}>
+            <input type="checkbox" checked={!!form.no_topic} onChange={(e) => set("no_topic", e.target.checked ? "true" : "")} />{t("search.no_topic")}
+          </label>
         </div>
         </details>
       </form>

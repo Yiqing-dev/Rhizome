@@ -82,6 +82,45 @@ msgstr "文件太大。"
 msgid "doc.unreadable"
 msgstr "文件损坏或无法读取。"
 
+msgid "rxf.fix.empty"
+msgstr "填写内容；{field} 为选填时可整个删除。"
+
+msgid "rxf.fix.move_observations"
+msgstr "把 observations 移到文档顶层（与 claims、assets 并列）。"
+
+msgid "rxf.fix.needs_v2"
+msgstr "{field} 是 RXF 第 2 版的字段：请写 rxf_version: 2，并按 v2 导出指令导出（rhz rxf instructions --version 2）。"
+
+msgid "rxf.fix.origin_field"
+msgstr "field_origins 只能写本条目自己的字段名：{values}。"
+
+msgid "rxf.fix.self_reference"
+msgstr "删掉指向自身的引用。"
+
+msgid "rxf.fix.too_long"
+msgstr "缩短内容，保留最有用的部分。"
+
+msgid "rxf.fix.wrong_reference"
+msgstr "改为引用箭头后所列类型的条目，或删掉这个引用。"
+
+msgid "rxf.problem.empty"
+msgstr "{field} 不能为空"
+
+msgid "rxf.problem.self_reference"
+msgstr "引用了自己：{values}"
+
+msgid "rxf.problem.too_long"
+msgstr "{field} 过长（上限 {values}）"
+
+msgid "rxf.problem.wrong_reference"
+msgstr "引用了错误类型的条目：{values}"
+
+msgid "rxf.repair.observations_moved"
+msgstr "把 observations 从 assets 移到顶层"
+
+msgid "rxf.report_skeleton_version"
+msgstr "有多处不符：请先重新阅读骨架（rhz rxf instructions --version {version}，或在 Claude 里用 rhz_rxf_guide 工具并设 version={version}），按骨架重新导出。"
+
 msgid "rxf.yaml_error"
 msgstr "YAML 无法解析：{detail}"
 
@@ -89,7 +128,7 @@ msgid "rxf.not_mapping"
 msgstr "文档顶层必须是 YAML 映射（键: 值）。"
 
 msgid "rxf.unknown_version"
-msgstr "rxf_version 缺失或不受支持：{version}。当前支持：1。"
+msgstr "rxf_version 未知或缺失：{version}。支持：{supported}。"
 
 msgid "rxf.report_title"
 msgstr "RXF 校验失败：{file}"
@@ -143,7 +182,7 @@ msgid "rxf.fix.missing_field"
 msgstr "补上 {field}。"
 
 msgid "rxf.fix.bad_reference"
-msgstr "links_to / about 只能写本文件里已声明的 id（topics、claims、datasets、methods、ideas、user_insights 的 id），不要写名称或其他文件的 id。"
+msgstr "links_to / about 只能写本文件里已声明的 id（topics、claims、datasets、methods、ideas、observations、user_insights 的 id），不要写名称或其他文件的 id。"
 
 msgid "rxf.fix.not_a_node"
 msgstr "改为引用 claim、method、dataset、idea、topic 或另一条 user_insight 的 id。"

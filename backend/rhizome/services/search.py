@@ -17,14 +17,13 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
-from ..db.models import Edge, Entity, EntityAlias, Work
+from ..db.models import SOURCE_EDGE_TYPES, Edge, Entity, EntityAlias, Work
 from ..db.session import fts_unavailable, has_fts
 from ..ml import get_reranker
 from ..text import norm, search_units
 from ..pipeline.graph import embed_texts, entity_text, knn
 
-DEFAULT_TYPES = ("work", "dataset", "method", "idea", "claim", "topic")
-SOURCE_EDGE_TYPES = ("proposes", "uses", "produces", "evaluates", "supports", "contradicts")
+DEFAULT_TYPES = ("work", "dataset", "method", "idea", "claim", "observation", "topic")
 RRF_K = 60
 RERANK_TOP = 50
 
@@ -39,6 +38,7 @@ class Filters:
     year_max: int | None = None
     tier: int | None = None
     topic: int | None = None  # topic entity id; its is_a subtree is included
+    no_topic: bool = False  # only what has no topic, itself or through its papers
     include_candidates: bool = True
     scope: str = "assets"  # assets | reports | source | all
     logic_jump: bool | None = None  # only claims a paper states with (True) or without (False) a logic jump
@@ -142,7 +142,7 @@ def apply_filters(s: Session, ids: list[int], f: Filters) -> list[int]:
     ents = {e.id: e for e in s.execute(select(Entity).where(Entity.id.in_(ids))).scalars()}
     keep = [i for i in ids if i in ents and ents[i].type in f.types and ents[i].status != "rejected"
             and (f.include_candidates or ents[i].status != "candidate")]
-    needs_sources = any(v is not None for v in (f.organism, f.modality, f.year_min, f.year_max, f.tier, f.topic))
+    needs_sources = any(v is not None for v in (f.organism, f.modality, f.year_min, f.year_max, f.tier, f.topic)) or f.no_topic
     if not needs_sources and not f.edge_type:
         return keep
     src = source_works(s, keep)
@@ -176,7 +176,15 @@ def apply_filters(s: Session, ids: list[int], f: Filters) -> list[int]:
         sub = set(topic_subtree(s, f.topic))
         linked = _entities_linked_to(s, sub, ("about", "applicable_to"))
         keep = [i for i in keep if i in sub or i in linked or works_of(i) & linked]
+    if f.no_topic:
+        linked = set(s.execute(_on_a_topic()).scalars())
+        keep = [i for i in keep if ents[i].type != "topic" and i not in linked and not works_of(i) & linked]
     return keep
+
+
+def _on_a_topic():
+    topic = select(Entity.id).where(Entity.type == "topic", Entity.status != "rejected")
+    return select(Edge.src).where(Edge.type.in_(("about", "applicable_to")), Edge.status != "rejected", Edge.dst.in_(topic))
 
 
 RERANK_EVIDENCE = 25  # of the reranked results, how many are also read by their best piece of evidence
@@ -184,7 +192,7 @@ MAX_EVIDENCE = 5  # shown per result
 
 
 def _bounded(f: Filters) -> bool:
-    return any(v is not None for v in (f.organism, f.modality, f.year_min, f.year_max, f.tier, f.topic))
+    return f.no_topic or any(v is not None for v in (f.organism, f.modality, f.year_min, f.year_max, f.tier, f.topic))
 
 
 def search(s: Session, q: str, f: Filters | None = None, limit: int = 20, offset: int = 0,
@@ -287,6 +295,7 @@ def search(s: Session, q: str, f: Filters | None = None, limit: int = 20, offset
             v = ev.view(rows[i], passages[i], works[passages[i].work_id], terms)
             out.append(dict(v, kind="passage", result_key=f"passage:{v['chunk_key']}", score=round(scores[u], 4), relevance=rel,
                             folded=folded.get(i, [])))
+    ev.add_parents(s, [v for h in out for v in h.get("matched_evidence", [])])
     return out
 
 
@@ -329,7 +338,7 @@ def _matching(s: Session, evidence: dict[int, list[Any]], rows: dict[int, Any], 
     """The evidence worth showing for each result: records that have the searched words, without those
     that have only a part of what another one has (of two papers with one claim, the one whose
     condition was asked for); by meaning alone, the best one when the reranker found it relevant."""
-    from .evidence_search import rows_of
+    from .evidence_search import parent_key, rows_of
 
     rows.update(rows_of(s, [x.id for found in evidence.values() for x in found[:4 * MAX_EVIDENCE] if x.id not in rows]))
     th = get_settings().thresholds.recall_min
@@ -339,6 +348,8 @@ def _matching(s: Session, evidence: dict[int, list[Any]], rows: dict[int, Any], 
         has = {x.id: frozenset(t for t in terms if t in rows[x.id].text.lower()) for x in found}
         full = [x for x in found if has[x.id] and not any(has[x.id] < has[y.id] for y in found)]
         full.sort(key=lambda x: (-len(has[x.id]), -read.get(x.id, 0.0), -x.fused, x.id))
+        seen: set[Any] = set()  # a statement and the questions it answers are one piece of evidence
+        full = [x for x in full if not ((k := parent_key(rows[x.id])) in seen or seen.add(k))]
         out[i] = full[:MAX_EVIDENCE] or [x for x in found[:1] if read.get(x.id, 0.0) >= th]
     return out
 
@@ -414,6 +425,8 @@ def _browse_query(s: Session, f: Filters):
             return exists(select(Edge.id).where(Edge.src == x, Edge.dst.in_(sub), Edge.type.in_(("about", "applicable_to")),
                                                 Edge.status != "rejected"))
         q = q.where(or_(Entity.id.in_(sub), on_topic(Entity.id), via_work(on_topic)))
+    if f.no_topic:
+        q = q.where(Entity.type != "topic", Entity.id.notin_(_on_a_topic()), ~via_work(lambda x: x.in_(_on_a_topic())))
     return q
 
 

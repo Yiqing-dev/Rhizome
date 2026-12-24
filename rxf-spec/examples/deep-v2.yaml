@@ -1,0 +1,65 @@
+# Every kind of item of version 2, with where each inference comes from. Synthetic: the paper does not exist.
+rxf_version: 2
+exported_at: "2026-12-24"
+prompt_version: deep-review-v3
+instructions_version: "2.0"
+depth: deep
+language: zh
+paper:
+  title: "Synthetic atlas for testing evidence retrieval"
+  year: 2026
+  type: [research, resource]
+tldr:
+  - "比较两个读数在推断轨迹中的位置。"
+  - "样例中的可及性变化排列在表达变化之前。"
+  - "没有真实时间采样，不能确认时间先后。"
+topics:
+  - {id: t1, name: "trajectory inference", relation: about}
+claims:
+  - id: c1
+    text: "在推断轨迹中，可及性变化排在表达变化之前。"
+    evidence_type: correlational
+    evidence: "Fig. 3B"
+    boundary: "Pseudotime ordering only. No time-resolved sampling."
+    logic_jump: false
+    retrieve_when: ["拟时序能证明真实的先后顺序吗？"]
+observations:
+  - id: o1
+    text: "交界处的测量误差集中在一侧。"
+    context: "相邻区域的密度不同。"
+    evidence: "Supplementary Fig. 4"
+    origin: paper
+    source_ref: {doc: si1, page: 4, figure: "Fig. 4"}
+    significance: "检查误差是否依赖局部密度。"
+    interpretation_origin: model
+    links_to: [d1]
+assets:
+  datasets:
+    - id: d1
+      name: "Synthetic atlas"
+      database: other
+      role: produces
+      evidence: "Methods, Sampling"
+      unique_properties: ["每个位置均有独立参考读数"]
+      validation_value: ["可以用独立读数比较两种测量的偏差。"]
+      field_origins: {unique_properties: paper, validation_value: model}
+  methods:
+    - id: m1
+      name: "ToyRank"
+      role: uses
+      evidence: "Methods, Ranking"
+      assumptions: ["邻近样本之间的状态变化连续"]
+  ideas:
+    - id: i1
+      text: "单独评估区域交界处和内部的误差。"
+      origin: model
+      evidence: "Supplementary Fig. 4"
+      original_context: "交界处观察到单侧偏差。"
+issues:
+  - id: x1
+    severity: major
+    location: "Fig. 3B"
+    text: "轨迹方向缺少独立时间证据。"
+    test: "与独立采样时点的排序做比较。"
+    affected_claims: [c1]
+review_cards: []

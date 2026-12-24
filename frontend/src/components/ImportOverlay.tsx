@@ -5,6 +5,7 @@ import { api, ApiError, type ImportResult } from "../api";
 import { href } from "../router";
 import { cancel, clearError, dismiss, repair, resume, setMinimized, useImport } from "../importStore";
 import { UploadIcon } from "./icons";
+import { CardOffer } from "./Statements";
 
 function Bar({ value, max }: { value: number; max: number }) {
   const pct = max > 0 ? Math.min(100, Math.round((value / max) * 100)) : 0;
@@ -53,6 +54,7 @@ function ResultRow({ r }: { r: ImportResult }) {
       </div>
       {fixes && <div className="small muted">{t("home.repaired", { fixes })}</div>}
       {r.ok && <EarlierExports r={r} />}
+      {r.ok && r.without_cards && r.work_key && r.rxf_sha && <CardOffer work={r.work_key} sha={r.rxf_sha} />}
       {!r.ok && r.report && <details><summary className="small">{t("home.show_report")}</summary><pre>{r.report}</pre></details>}
       {r.related?.length ? (
         <div className="small muted">{t("home.related")} {r.related.map((x) => x.title).join(" · ")}</div>

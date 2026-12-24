@@ -12,7 +12,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import __version__
-from ..db.models import Edge, Entity, EntityAlias, HumanDecision, RawObject, ReviewCard, Work
+from ..db.models import DocumentChunk, Edge, Entity, EntityAlias, HumanDecision, RawObject, ReviewCard, Work
+from ..pipeline.evidence_index import RECORD_KINDS, has_index
 
 
 def _write(path: Path, rows) -> int:
@@ -64,12 +65,27 @@ def export_library(s: Session, out: Path) -> dict[str, Any]:
         for r in s.execute(select(RawObject).where(RawObject.kind == "pdf")).scalars():
             yield {"sha256": r.sha256, "work_key": r.work_key, "file": str(rawstore.path_for(r.sha256, "pdf")), "name": r.uri}
 
+    def statement_rows():
+        """What each paper says about an asset, as it was said there: entities.jsonl has the shared part."""
+        from .evidence_search import fields_of, locator_of
+
+        for c in s.execute(select(DocumentChunk).where(DocumentChunk.source_kind.in_(RECORD_KINDS))
+                           .order_by(DocumentChunk.work_key, DocumentChunk.item_path, DocumentChunk.chunk_key)).scalars() if has_index(s) else ():
+            meta = c.meta_json or {}
+            yield {"key": c.chunk_key, "kind": c.source_kind, "work_key": c.work_key, "entity_key": c.entity_key,
+                   "extraction_id": c.extraction_id, "source_sha256": c.source_sha, "path": c.item_path, "locator": locator_of(c),
+                   "text": c.text, "text_sha256": c.text_hash, "fields": fields_of(c),
+                   **{k: v for k, v in meta.items() if k not in ("fields", "origins")}}
+
     counts = {"entities": _write(out / "entities.jsonl", entity_rows()), "edges": _write(out / "edges.jsonl", edge_rows()),
               "decisions": _write(out / "decisions.jsonl", decision_rows()), "cards": _write(out / "cards.jsonl", card_rows()),
-              "pdfs": _write(out / "pdfs.jsonl", pdf_rows())}
+              "pdfs": _write(out / "pdfs.jsonl", pdf_rows()),
+              "statements": _write(out / "statements.jsonl", statement_rows())}
     (out / "README.txt").write_text(
         f"Rhizome {__version__} export. One JSON object per line. entities.jsonl: every node with its aliases "
         "(works carry dois / openalex_id / year); edges.jsonl: src and dst are entity keys; decisions.jsonl: your "
-        "corrections; cards.jsonl: review cards with their scheduling state; pdfs.jsonl: where the PDFs are in raw/.\n",
+        "corrections; cards.jsonl: review cards with their scheduling state; pdfs.jsonl: where the PDFs are in raw/; "
+        "statements.jsonl: what each paper says about an asset (limits, assumptions, uses, questions), with its place in "
+        "the export and the hash of the export file and of the text.\n",
         "utf-8")
     return counts
