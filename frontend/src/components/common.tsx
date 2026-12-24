@@ -101,6 +101,9 @@ export function edgeToken(e: string): string {
     produces: "var(--c-dataset)", evaluates: "var(--c-method)", supports: "var(--ok)", contradicts: "var(--err)",
     extends: "var(--c-method)", cites: "var(--c-modality)", is_a: "var(--c-work)", of_organism: "var(--c-organism)",
     of_modality: "var(--c-modality)", relates_to: "var(--c-idea)", records: "var(--c-observation)",
+    has_concept: "var(--c-concept)", solves: "var(--c-method)", validates: "var(--c-dataset)", requires: "var(--c-dataset)",
+    complements: "var(--c-idea)", inspired_by: "var(--c-idea)", alternative_to: "var(--c-method)", generalizes: "var(--c-claim)",
+    explains: "var(--c-claim)", shares_assumption: "var(--c-claim)", violates_assumption: "var(--err)",
   };
   return map[e] ?? "var(--line-strong)";
 }

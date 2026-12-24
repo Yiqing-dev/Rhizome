@@ -383,6 +383,20 @@ def _annotate(it: ReviewItem, verdict: dict[str, Any]) -> None:
     it.payload = payload  # a new dict: JSON columns only notice reassignment
 
 
+def ready_agent() -> tuple[TopicAgent | None, str | None]:
+    """The agent with the user's key, or why it cannot be asked."""
+    from ..secrets import get_secret
+    from .anthropic_api import available
+
+    st = get_settings()
+    if st.inference_backend != "anthropic":
+        return None, "inference_backend is not anthropic"
+    if not available():
+        return None, "the anthropic package is not installed"
+    key = get_secret("anthropic_api_key")
+    return (TopicAgent(st.anthropic_model, key), None) if key else (None, "no API key is set")
+
+
 def review_with_agent(s: Session, limit: int | None = None, item_ids: list[int] | None = None,
                       force: bool = False, agent: TopicAgent | None = None) -> dict[str, Any]:
     """Judge pending topic and claim items that have no verdict yet (``force``: judge again). ``limit`` caps
@@ -391,17 +405,9 @@ def review_with_agent(s: Session, limit: int | None = None, item_ids: list[int] 
     if limit is None:
         limit = max(1, int(st.agent_review_limit or DEFAULT_LIMIT))
     if agent is None:
-        if st.inference_backend != "anthropic":
-            return {"skipped": "inference_backend is not anthropic"}
-        from ..secrets import get_secret
-        from .anthropic_api import available
-
-        if not available():
-            return {"skipped": "the anthropic package is not installed"}
-        key = get_secret("anthropic_api_key")
-        if not key:
-            return {"skipped": "no API key is set"}
-        agent = TopicAgent(st.anthropic_model, key)
+        agent, why = ready_agent()
+        if agent is None:
+            return {"skipped": why}
     q = select(ReviewItem).where(ReviewItem.status == "pending", ReviewItem.kind.in_(tuple(ACTIONS)))
     if item_ids:
         q = q.where(ReviewItem.id.in_(item_ids))

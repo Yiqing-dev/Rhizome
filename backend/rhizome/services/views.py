@@ -15,7 +15,7 @@ from sqlalchemy import case, func, literal, select
 from sqlalchemy.orm import Session
 
 from .. import rawstore
-from ..db.models import ASSET_TYPES, Edge, Entity, EntityAlias, Extraction, HumanDecision, ReviewItem, Work, utcnow
+from ..db.models import ASSET_TYPES, HUB_TYPES, RELATION_TYPES, Edge, Entity, EntityAlias, Extraction, HumanDecision, ReviewItem, Work, utcnow
 from ..inference.reading_runs import of_work as readings_of
 from ..pipeline.evidence_index import has_index
 from .documents import documents_of
@@ -53,11 +53,48 @@ def _edges_page(s: Session, entity_id: int, direction: str, etype: str | None, o
                      .where(ranked.c.rn > offset, ranked.c.rn <= offset + limit).order_by(Edge.type, ranked.c.rn)).all()
 
 
+def _name_papers(s: Session, views: list[dict[str, Any]]) -> None:
+    """``papers`` on a relation: the paper each quotation it rests on is from."""
+    refs = {id(v): {r["work"] for b in v["attrs"].get("bases") or [] for k in ("source_refs", "target_refs") for r in b.get(k) or [] if r.get("work")}
+            for v in views if v["type"] in RELATION_TYPES}
+    if not any(refs.values()):
+        return
+    names = _named(s, set().union(*refs.values()))
+    for v in views:
+        if refs.get(id(v)):
+            v["papers"] = {k: names[k] for k in sorted(refs[id(v)]) if k in names}
+
+
+def _named(s: Session, keys: set[str]) -> dict[str, dict[str, Any]]:
+    """What stands behind keys now: something merged away is what it went into."""
+    from ..pipeline.graph import Graph
+
+    g, out = Graph(s), {}
+    for k in sorted(keys):
+        if (e := g.by_key(k)) is not None:
+            out[k] = {"id": e.id, "name": e.canonical_name, "type": e.type}
+    return out
+
+
+NAMING = ("from", "into", "key", "src", "dst", "a", "b", "work", "topic", "concept", "claim", "parent", "members", "add", "reject")
+
+
+def decision_list(s: Session, limit: int = 50, offset: int = 0) -> dict[str, Any]:
+    """What the user decided, newest first, with the names of what it is about (``names``)."""
+    rows = s.execute(select(HumanDecision).order_by(HumanDecision.id.desc()).offset(offset).limit(limit)).scalars().all()
+    said = [d.payload.get(f) for d in rows for f in NAMING]
+    keys = {k for v in said for k in (v if isinstance(v, list) else [v]) if isinstance(k, str) and ":" in k}
+    return {"decisions": [{"id": d.id, "op": d.op, "payload": d.payload, "created_at": d.created_at.isoformat(),
+                           "revoked_at": d.revoked_at.isoformat() if d.revoked_at else None} for d in rows],
+            "names": _named(s, keys), "total": s.execute(select(func.count()).select_from(HumanDecision)).scalar_one(), "offset": offset}
+
+
 def entity_edges(s: Session, entity_id: int, etype: str, offset: int = 0, limit: int = 100) -> dict[str, Any]:
     """One edge type of an entity, both directions, paged (the card shows the first ones)."""
     out = [_edge_view(ed, o, "out") for ed, o in _edges_page(s, entity_id, "out", etype, 0, offset + limit)]
     inn = [_edge_view(ed, o, "in") for ed, o in _edges_page(s, entity_id, "in", etype, 0, offset + limit)]
     both = (out + inn)[offset:offset + limit]
+    _name_papers(s, both)
     total = sum(s.execute(select(func.count()).where(col == entity_id, Edge.type == etype)).scalar_one()
                 for col in (Edge.src, Edge.dst))
     return {"type": etype, "edges": both, "total": total, "offset": offset}
@@ -74,6 +111,7 @@ def entity_card(s: Session, entity_id: int, touch_access: bool = True) -> dict[s
     for direction in ("out", "in"):
         for ed, other in _edges_page(s, e.id, direction, None, 0, EDGES_PER_TYPE):
             edges[ed.type].append(_edge_view(ed, other, direction))
+    _name_papers(s, [v for vs in edges.values() for v in vs])
     counts: Counter = Counter()
     for col in (Edge.src, Edge.dst):
         for etype, n in s.execute(select(Edge.type, func.count()).where(col == e.id).group_by(Edge.type)).all():
@@ -164,9 +202,6 @@ def opposing_claims(s: Session, claims: list[Entity]) -> dict[int, list[Entity]]
     return out
 
 
-HUB_TYPES = ("organism", "modality")
-
-
 def _insight_views(s: Session, ex: Extraction) -> list[dict[str, Any]]:
     """The export's user insights with the entity each became: its key (to edit it) and its current
     wording (edit_text changes the entity; the export text stays as written)."""
@@ -187,8 +222,8 @@ def _insight_views(s: Session, ex: Extraction) -> list[dict[str, Any]]:
 def neighbors(s: Session, entity_id: int, hops: int = 1, edge_types: list[str] | None = None,
               limit: int = MAX_ELEMENTS, offset: int = 0, include_rejected: bool = False) -> dict[str, Any]:
     """The local graph, paged in SQL: node ids of one or two hops are a subquery (never a Python
-    list bound into IN, which Windows SQLite caps), hubs (organism, modality: everything is two
-    hops away through them) are not expanded, and only the edges among the page's nodes are read.
+    list bound into IN, which Windows SQLite caps), hubs (organism, modality, concept: everything is
+    two hops away through them) are not expanded, and only the edges among the page's nodes are read.
 
     The page keeps the most relevant nodes: direct neighbours first, then those that share the most
     of them with the centre (``links``), newer papers first among equals. A third of it is kept for

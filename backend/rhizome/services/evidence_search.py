@@ -82,6 +82,7 @@ def valid(s: Session, ids: list[int], f: "Filters") -> dict[int, Found]:
         if (w is None or e is None or e.type not in f.types
                 or (r.extraction_id is not None and r.extraction_id not in current)
                 or (r.link_key and (r.link_key not in active or r.work_key not in kept))
+                or (f.works is not None and r.work_key not in f.works)
                 or (r.source_kind == "card" and meta.get("card_id") not in alive)
                 or (f.logic_jump is not None and bool(meta.get("logic_jump")) != f.logic_jump)
                 or (f.logic_jump is not None and r.source_kind != "claim_statement")):
@@ -121,10 +122,16 @@ def _by_words(s: Session, q: str, kinds: tuple[str, ...], offset: int, limit: in
     terms = short if has_fts(s, "chunk_fts") else [u for u in units if len(u) >= 2] + short
     if not terms:
         return []
+    return _containing(s, terms[:8], kinds, offset, limit)
+
+
+def _containing(s: Session, terms: list[str], kinds: tuple[str, ...], offset: int, limit: int, *where: Any) -> list[int]:
+    if not terms:
+        return []
     low = func.lower(DocumentChunk.text)
-    hit = [low.contains(t, autoescape=True) for t in terms[:8]]
+    hit = [low.contains(t, autoescape=True) for t in terms]
     n = sum((case((h, 1), else_=0) for h in hit), literal(0))
-    return list(s.execute(select(DocumentChunk.id).where(DocumentChunk.source_kind.in_(kinds), or_(*hit))
+    return list(s.execute(select(DocumentChunk.id).where(DocumentChunk.source_kind.in_(kinds), or_(*hit), *where)
                           .order_by(n.desc(), DocumentChunk.id).offset(offset).limit(limit)).scalars())
 
 
@@ -151,14 +158,18 @@ def find(s: Session, q: str, qvec: np.ndarray, kinds: Iterable[str], f: "Filters
 
     rank = 0
     for offset in range(0, MAX_LOOKED_AT, WINDOW):
-        ids = _by_words(s, q, kinds, offset, WINDOW)
+        if f.works is None:
+            ids = _by_words(s, q, kinds, offset, WINDOW)
+        else:  # the rows of these papers only, not the best of all papers
+            ids = _containing(s, terms_of(q)[:24], kinds, offset, WINDOW, DocumentChunk.work_key.in_(f.works))
         for x in check(ids)[:k - rank]:
             x.by_word = True
             take(rank, x)
             rank += 1
         if rank >= k or len(ids) < WINDOW:
             break
-    near = CHUNK_VECTORS.nearest(s, get_embedder().name, qvec, kinds, tuple(f.types), most=MAX_LOOKED_AT)
+    mine = list(s.execute(select(DocumentChunk.id).where(DocumentChunk.work_key.in_(f.works))).scalars()) if f.works is not None else None
+    near = CHUNK_VECTORS.nearest(s, get_embedder().name, qvec, kinds, tuple(f.types), most=MAX_LOOKED_AT, only=mine)
     rank = 0
     for start in range(0, len(near), WINDOW):
         for x in check(near[start:start + WINDOW])[:k - rank]:

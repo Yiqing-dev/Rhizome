@@ -22,7 +22,8 @@
     "topic": "主题",
     "organism": "物种",
     "modality": "模态",
-    "observation": "观察"
+    "observation": "观察",
+    "concept": "概念"
   },
   "edge": {
     "about": "关于",
@@ -39,7 +40,18 @@
     "of_organism": "物种",
     "of_modality": "模态",
     "relates_to": "关联",
-    "records": "记录"
+    "records": "记录",
+    "has_concept": "归入概念",
+    "solves": "解决",
+    "validates": "可用来检验",
+    "complements": "互补",
+    "shares_assumption": "与之依赖同一假设",
+    "violates_assumption": "违反其假设",
+    "alternative_to": "可替代",
+    "generalizes": "推广了",
+    "inspired_by": "受其启发",
+    "requires": "需要",
+    "explains": "解释"
   },
   "status": {
     "candidate": "候选",
@@ -87,7 +99,11 @@
     "any_claim": "任意论断",
     "with_jump": "只看有逻辑跳跃的",
     "without_jump": "只看没有逻辑跳跃的",
-    "no_topic": "未归入主题"
+    "no_topic": "未归入主题",
+    "any_concept": "任意概念",
+    "no_concept": "未归入概念",
+    "concept_any": "不限是否归入概念",
+    "without_concept": "未归入：{{axis}}"
   },
   "home": {
     "ingested": "已摄入 {{work}}",
@@ -284,7 +300,8 @@
       "topic": "主题",
       "organism": "物种",
       "modality": "模态",
-      "observation": "观察"
+      "observation": "观察",
+      "concept": "概念"
     }
   },
   "entity": {
@@ -383,7 +400,10 @@
       "retro_tag": "回溯标注",
       "synthesis": "综合",
       "suggestion": "整理建议",
-      "evidence_review": "核实阅读结果"
+      "evidence_review": "核实阅读结果",
+      "concept": "共同概念？",
+      "relation": "跨论文关系",
+      "reread": "重读发现"
     },
     "question": {
       "merge": "“{{a_name}}”和“{{b_name}}”是同一个概念吗？",
@@ -392,7 +412,10 @@
       "retro_tag": "“{{name}}”和主题“{{topic_name}}”是什么关系？",
       "synthesis": "“{{a_name}}”和“{{b_name}}”之间的联系有用吗？",
       "same_claim": "这两条论断说的是同一件事吗？",
-      "evidence_review": "论文真的这样说吗？"
+      "evidence_review": "论文真的这样说吗？",
+      "concept": "它们有什么共同之处？",
+      "relation": "两者之间确实有这种关系吗？",
+      "reread": "把它加到这篇论文下吗？"
     },
     "action": {
       "merge": "合并",
@@ -460,7 +483,8 @@
     "in_library": "库中对应",
     "evidence_note": "可以改写成你的说法（选填，改写后算作你的）",
     "evidence_effect_new": "采纳后会作为单独条目加到论文下，可在论文页撤回。",
-    "evidence_effect_known": "选“否”会移除该条目；若其他论文也有，只断开它与本文的关联。可在“决定”页撤销。"
+    "evidence_effect_known": "选“否”会移除该条目；若其他论文也有，只断开它与本文的关联。可在“决定”页撤销。",
+    "undoing": "正在撤销…"
   },
   "cards": {
     "title": "复习",
@@ -490,7 +514,7 @@
   },
   "digest": {
     "title": "每周综合",
-    "hint": "向量相近、图上没有路径、分属不同社区的资产对。可以让 Claude 通过 rhz_digest 批量写说明。",
+    "hint": "论文之间可能的联系：两边都有引文的关系，以及内容相近、但还没有任何联系的条目。",
     "run_now": "立即运行批任务",
     "pairs": "未连接的资产对",
     "no_pairs": "本周没有候选。",
@@ -504,7 +528,8 @@
     "threshold_default": "默认 {{v}}，已按你的反馈调整",
     "threshold_reset": "恢复默认",
     "note_placeholder": "这两项之间是什么联系？可能帮到什么问题？（标为有用时保存为你的思路）",
-    "mark_read": "标为已读"
+    "mark_read": "标为已读",
+    "pairs_hint": "含义相近、图上没有路径、分属不同社区。可以让 Claude 通过 rhz_digest 写说明。"
   },
   "settings": {
     "title": "设置",
@@ -722,7 +747,7 @@
     }
   },
   "decisions": {
-    "title": "决策历史",
+    "title": "决策记录",
     "hint": "你做过的合并、改名、拒绝、撤回导出等决策，最新的在前。撤销后资料库会按其余决策重算。",
     "when": "时间",
     "what": "操作",
@@ -731,7 +756,7 @@
     "revoked": "已撤销",
     "empty": "还没有决策。",
     "confirm": "撤销决策 #{{id}}？资料库会在后台重算。",
-    "undone": "已撤销 #{{id}}，正在后台重算。",
+    "undone": "已撤销 #{{id}}，资料库已重算。",
     "already": "#{{id}} 之前已经撤销过了。",
     "op": {
       "merge": "合并",
@@ -750,7 +775,41 @@
       "contradict": "标为互相矛盾",
       "set_questions": "更正触发问题",
       "make_cards": "补复习卡",
-      "derive_claim": "由观察写成论断"
+      "derive_claim": "由观察写成论断",
+      "create_concept": "新建概念",
+      "edit_concept": "修改概念定义",
+      "tag_concept": "归入/移出概念",
+      "reject_candidate": "否决建议",
+      "relate": "跨论文关系"
+    },
+    "undoing": "正在撤销 #{{id}} 并重算资料库…",
+    "scope": {
+      "create_concept": "这个概念会消失，条目之间不再由它相连；条目本身保留。",
+      "edit_concept": "概念恢复为之前的名称和定义。",
+      "tag_concept": "这次归入或移出的条目恢复原状。",
+      "reject_candidate": "这条建议以后可能再次出现。",
+      "relate": "这条关系以及这次写入的引文和条件会移除，问题会回到审核队列。"
+    },
+    "field": {
+      "from": "从",
+      "into": "并入",
+      "concept": "概念",
+      "key": "条目",
+      "work": "论文",
+      "src": "一方",
+      "type": "类型",
+      "dst": "另一方",
+      "a": "一方",
+      "b": "另一方",
+      "axis": "归法",
+      "name": "名称",
+      "alias": "别名",
+      "text": "内容",
+      "status": "状态",
+      "add": "归入",
+      "members": "归入的条目",
+      "reject": "排除",
+      "definition": "定义"
     }
   },
   "edit": {
@@ -761,11 +820,11 @@
     "alias_placeholder": "另一个名称、缩写或中文名",
     "merge": "合并到",
     "merge_placeholder": "要合并到的同类条目（输入名称搜索，选择后为其 key）",
-    "merge_confirm": "把这个条目合并到 {{into}}？可以在决策历史里撤销。",
+    "merge_confirm": "把这个条目合并到 {{into}}？可以在决策记录里撤销。",
     "reject": "拒绝（错误或编造的资产）",
-    "reject_confirm": "拒绝后，这个资产在检索、召回、数据集和复习里都不再出现。可以在决策历史里撤销。",
+    "reject_confirm": "拒绝后，这个资产在检索、召回、数据集和复习里都不再出现。可以在决策记录里撤销。",
     "retract": "撤回这篇论文的导出",
-    "retract_confirm": "撤回后，这篇论文的导出不再参与图谱（原始文件保留），后台会重算。可以在决策历史里撤销。",
+    "retract_confirm": "撤回后，这篇论文的导出不再参与图谱（原始文件保留），后台会重算。可以在决策记录里撤销。",
     "done": "已保存（决策 #{{id}}）。",
     "done_rebuild": "已保存（决策 #{{id}}），正在后台重算。",
     "save": "保存",
@@ -1167,5 +1226,294 @@
       "review": "结构化深读原文"
     },
     "checked_note": "程序只核对了位置是否存在；它是否支持该说法，是模型的判断。"
+  },
+  "concept": {
+    "title": "跨主题的概念",
+    "sub": "不同主题的条目，可能有同样的思路、同一个问题或同一条原理。三种归法互不影响，也不改动主题树。",
+    "kind": "概念种类",
+    "axis": {
+      "pattern": "研究思路",
+      "problem": "研究问题",
+      "principle": "一般原理"
+    },
+    "axis_hint": {
+      "pattern": "怎样着手：在别处也用得上的实验或计算做法。",
+      "problem": "在问什么，不论用什么方法回答。",
+      "principle": "为什么成立：不限于某一体系的机制或规律。"
+    },
+    "name": "名称",
+    "name_hint": {
+      "pattern": "如：先扰动，再读出响应",
+      "problem": "如：怎样从快照数据区分因果与相关",
+      "principle": "如：取平均会掩盖稀有状态"
+    },
+    "rules": "什么算、什么不算",
+    "include": "算",
+    "exclude": "不算",
+    "examples": "正例",
+    "counter_examples": "反例",
+    "words": "共同的词",
+    "who": "哪些属于同一个概念？",
+    "weak": "关联较弱",
+    "more": "回答后还会再列出 {{n}} 个候选。",
+    "proposed": "名称和定义由 {{model}} 提出，可以随意修改。",
+    "or_merge": "或者并入已有概念",
+    "choose": "选择概念…",
+    "near": "相近的",
+    "others": "其他",
+    "effect_group": "勾选的条目会归入该概念，条目内容不变，可在“决策记录”撤销。",
+    "effect_members": "勾选的条目归入该概念；没勾选的记为不属于，以后不再为它推荐。可在“决策记录”撤销。",
+    "question": {
+      "pattern": "它们背后是同一种研究思路吗？",
+      "problem": "它们在问同一个问题吗？",
+      "principle": "它们背后是同一条原理吗？"
+    },
+    "question_members": "哪些属于“{{name}}”？",
+    "action": {
+      "accept": "新建概念",
+      "merge": "并入所选概念",
+      "reject": "没有共同点",
+      "members_accept": "归入勾选的",
+      "members_reject": "都不属于"
+    },
+    "waiting": "待审 {{n}} 组",
+    "scan": "查找共同概念",
+    "scanning": "正在查找…",
+    "full": "重新查看整个资料库",
+    "name_groups": "请 Claude 起名…",
+    "name_confirm": "把待审的分组（条目名称和简短说明）发送到 Anthropic API，请它建议名称和定义？会使用你的 API 密钥。在你采纳之前什么都不会改。",
+    "schedule": "只在本机运行。每新增 {{every}} 篇论文自动查找一次（已新增 {{n}} 篇）。",
+    "scan_done": "查看了 {{scanned}} 个条目，新分组 {{groups}} 个，已有概念的新候选 {{members}} 组。",
+    "named": "已为 {{n}} 组建议名称。",
+    "none_yet": "还没有。",
+    "unclassified": "未归入 {{n}}",
+    "show_members": "查看归入“{{name}}”的条目",
+    "new": "新建概念",
+    "create": "新建",
+    "new_effect": "新建后会在本机查找可能属于它的条目，逐个征求你的意见。",
+    "version": "定义第 {{n}} 版",
+    "by_user": "由你定义",
+    "by_model": "由 {{model}} 起草、你采纳",
+    "in_search": "在其中检索",
+    "no_definition": "还没有定义。",
+    "edit": "修改定义",
+    "edit_effect": "现有条目保留，并标明是按旧定义归入的，直到你重新确认。",
+    "members_n": "归入的条目（{{n}}）",
+    "to_confirm": "可能属于它的条目：{{n}}",
+    "no_members_yet": "还没有条目。可以在条目页手动归入，或在审核队列中确认。",
+    "older": "按旧定义",
+    "older_hint": "在修改定义之前确认的。",
+    "still": "仍然属于",
+    "remove": "移出",
+    "add": "归入概念",
+    "add_new": "新建并归入",
+    "add_placeholder": "概念：选择已有的，或输入新名称"
+  },
+  "relation": {
+    "title": "跨论文关系",
+    "sub": "在本机对照两篇论文的原话找出的可能联系。在你确认之前不会建立任何关系。",
+    "all_waiting": "全部待审：{{n}}",
+    "none": "没有待看的关系。",
+    "held": "另有 {{n}} 条暂存，回答后会陆续列出。",
+    "open_form": "修改后再采纳",
+    "why_asked": "提出的依据",
+    "more_evidence": "同类引文还有更多",
+    "type": "关系",
+    "evidence": "证据",
+    "dependency": "依赖程度",
+    "dependency_open": "未说明",
+    "hard": "必不可少",
+    "usual": "通常使用",
+    "turn": "调换方向",
+    "rationale": "为什么成立",
+    "conditions": "成立条件",
+    "counterevidence": "不利证据或保留意见",
+    "effect": "采纳后会建立这条关系，并附上两边的引文。可在“决策记录”撤销。",
+    "action": {
+      "accept": "成立，建立关系",
+      "reject": "没有这种关系",
+      "skip": "已跳过"
+    },
+    "status": {
+      "shown": "已有结果",
+      "potential": "可以检验",
+      "tentative": "推测"
+    },
+    "status_hint": {
+      "shown": "其中一篇论文报告了这一结果。",
+      "potential": "这份数据可以用来检验，但还没有人给出结果。",
+      "tentative": "只是从措辞相近推测，两篇论文都没有这样说。"
+    },
+    "confirmed": {
+      "shown": "已有验证结果（{{n}}）",
+      "potential": "可用于验证，尚无结果（{{n}}）",
+      "tentative": "推测（{{n}}）"
+    },
+    "rule": {
+      "problem": "一方留下了未解决的问题，另一方描述了可能解决它的方法",
+      "validation": "一方的说法还需要检验，另一方描述了可能用来检验的数据",
+      "assumption": "双方写明了同类的假设",
+      "violation": "一方写明了限制或假设，另一方的特征可能与之冲突",
+      "same_task": "双方的输入和输出属于同一类",
+      "same_principle": "双方依据同一个原理",
+      "prerequisite": "一方写明了所需条件，另一方描述了与之相近的内容",
+      "explanation": "一方描述了观察到的现象，另一方可能解释它",
+      "gap": "一方缺少的内容，另一方有描述",
+      "broader": "双方是同类说法，其中一方的适用范围可能更广",
+      "named": "一方在文中提到了另一方"
+    },
+    "needs": {
+      "solves": "解决了哪个问题，怎样解决？",
+      "validates": "什么结果算证实，什么结果算否定？",
+      "complements": "各自补上了对方缺少的什么？",
+      "shares_assumption": "是哪一条假设？",
+      "violates_assumption": "哪条假设不成立，在什么条件下？",
+      "alternative_to": "在哪项任务上可以互相替代？",
+      "generalizes": "特例是哪一个？",
+      "inspired_by": "论文在哪里这样说？",
+      "requires": "哪一步需要它？",
+      "explains": "用什么机制解释哪个观察？"
+    },
+    "ask": "请 Claude 看这一条…",
+    "ask_confirm": "把两边的引文和两篇论文的名称发送到 Anthropic API？会使用你的 API 密钥。它的回答只供参考，仍由你决定。",
+    "no_judgement": "Claude 没有给出回答。",
+    "holds": {
+      "yes": "{{model}}：成立（{{type}}）",
+      "no": "{{model}}：不成立",
+      "cannot_tell": "{{model}}：仅凭这些无法判断"
+    },
+    "bases": "依据（{{n}}）",
+    "here": "本条目",
+    "by": {
+      "local": "本机找出，你已确认",
+      "model": "{{model}} 判断，你已确认",
+      "user": "由你添加"
+    }
+  },
+  "reread": {
+    "title": "带着这个问题重读原文",
+    "sub": "先看库里已知什么、哪些原文段落可能还有内容",
+    "question": "你的问题",
+    "question_topic": "关于“{{name}}”的问题（留空则用它的定义）",
+    "within": "只看这个主题的论文",
+    "look": "查找段落",
+    "look_again": "重新查找",
+    "looking": "正在查找…",
+    "local": "这一步只在本机查找。在你选好段落并在下方同意之前，不会发送任何内容。",
+    "known_n": "库中已有（{{n}}）",
+    "known_none": "库里还没有相关内容。",
+    "reports_n": "报告里提到（{{n}}）",
+    "reports_hint": "报告是转述，只用来提示该看哪里，不算证据。",
+    "passages": "原文段落",
+    "pick_new": "勾选库中没有的（{{n}}）",
+    "pick_none": "清除",
+    "no_passages": "论文和补充材料中没有匹配的段落。没有 PDF 的论文无法查找。",
+    "entries_n": "库中已有条目 {{n}}",
+    "missing": {
+      "no_pdf": "这篇论文没有 PDF，读不到原文。",
+      "not_attached": "条目里引用了 {{file}}，但没有添加这个文件。"
+    },
+    "by": {
+      "words": "按词匹配",
+      "meaning": "按含义相近",
+      "report": "报告提到这里"
+    },
+    "tokens": "约 {{n}} tokens",
+    "cover": {
+      "none": "库中没有相近内容",
+      "similar": "库中有相近内容",
+      "same_place": "库中有出自同一位置的条目"
+    },
+    "same_place": "同一位置",
+    "chosen": "已选 {{papers}} 篇论文的 {{passages}} 段",
+    "about_tokens": "输入约 {{n}} tokens",
+    "too_many": "一次最多 {{papers}} 篇论文的 {{passages}} 段。",
+    "no_model": "要让模型阅读这些段落，请先在设置中启用 Claude 阅读。",
+    "max_calls": "最多请求次数",
+    "max_calls_hint": "每篇论文一次；回答有误时再发一次更正。",
+    "allow": "同意把这 {{passages}} 段及相邻文字、问题和这些论文的已有条目发送给 {{model}}（Anthropic API），最多请求 {{calls}} 次。",
+    "start": "开始阅读",
+    "again": "再读一次",
+    "export": "保存计划",
+    "already": "其中 {{n}} 篇已为这个问题读过，结果在下方，没有重复发送。",
+    "rounds": "已有的重读",
+    "running": "第 {{n}} / {{total}} 篇",
+    "state": {
+      "done": "完成",
+      "needs_review": "完成，有待审发现",
+      "partial": "部分完成",
+      "failed": "失败",
+      "cancelled": "已停止",
+      "unknown_outcome": "结果未知"
+    },
+    "used": "请求 {{n}} / {{most}} 次 · 输入 {{input}}、输出 {{output}} tokens",
+    "unprocessed": "有 {{n}} 篇没有读。{{why}}",
+    "passages_n": "{{n}} 段",
+    "nothing_found": "没有发现。",
+    "nothing_in": "与问题无关的段落：{{n}}",
+    "unaccounted": "模型没有交代的段落：{{n}}",
+    "open": "仍未回答",
+    "waiting": "等你审核",
+    "not_asked_known": "库中已有。",
+    "not_asked_unsure": "未提交审核：引文无法核实。",
+    "asked_before": "之前问过你",
+    "asked": "问题",
+    "found": "在原文中发现",
+    "known": "库中已有",
+    "why": "模型的理由",
+    "verdict": {
+      "duplicate": "已有",
+      "condition": "补充条件",
+      "contrary": "相反",
+      "new": "新发现",
+      "unverified": "未核实"
+    },
+    "kind": {
+      "claim": "论断",
+      "observation": "观察",
+      "issue": "问题",
+      "idea": "思路",
+      "dataset": "数据集",
+      "method": "方法"
+    },
+    "reason": {
+      "no_passage": "没有指明段落",
+      "quote_not_found": "引文不在该段落中",
+      "other_numbers": "含有段落中没有的数字",
+      "no_entry": "没有指明对应哪一条"
+    },
+    "question_new": "把这个发现加到论文下吗？",
+    "question_known": "它确实改变了库中的说法吗？",
+    "file_as": "存为",
+    "own_words": "用你自己的话写（选填，会标为你的说法）",
+    "filed": {
+      "claim_of": "同一论断的又一处陈述",
+      "claim": "单独的论断",
+      "observation": "观察",
+      "issue": "论文的问题",
+      "idea": "思路",
+      "dataset": "数据集",
+      "method": "方法"
+    },
+    "effect": "采纳后会在这篇论文下新增一个条目，并注明出处；已有条目不变。可在论文页撤回。",
+    "action": {
+      "accept": "加到论文下",
+      "reject": "不对"
+    },
+    "error": {
+      "no_question": "请输入问题，或从主题页打开。",
+      "no_topic": "这个主题已不存在。",
+      "no_paper": "这篇论文已不存在。",
+      "plan_expired": "查找之后资料库有变化。请重新查找，仍然存在的段落会保留勾选。",
+      "plan_altered": "计划生成后被改动过，请重新查找。",
+      "not_a_plan": "这份计划来自其他版本，请重新查找。",
+      "not_in_plan": "选中的段落不在这次查找结果中，请重新查找。",
+      "nothing_chosen": "请至少选择一段。",
+      "over_limit": "选中的数量超过上限。",
+      "bad_limit": "上限设置无效。",
+      "bad_run_id": "没能开始这一轮，请重试。",
+      "model_changed": "设置中的模型已更换，请重新查看上面的说明并再次同意。",
+      "budget_calls": "你允许的请求次数已用完。"
+    }
   }
 }

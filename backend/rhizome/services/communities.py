@@ -6,14 +6,14 @@ from __future__ import annotations
 
 import logging
 from collections import Counter, defaultdict
+from typing import Iterable
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..db.models import KV, Edge, Entity
+from ..db.models import HUB_TYPES, KV, Edge, Entity
 
 log = logging.getLogger(__name__)
-HUB_TYPES = ("organism", "modality")  # near-universal hubs would glue everything together
 
 
 def _graph(s: Session) -> tuple[dict[int, str], list[tuple[int, int]]]:
@@ -45,16 +45,23 @@ def _label_propagation(nodes: list[int], edges: list[tuple[int, int]], iters: in
     return label
 
 
-def detect(s: Session) -> dict[str, int]:
-    keys, edges = _graph(s)
-    nodes = sorted(keys)
+def partition(nodes: Iterable[int], edges: list[tuple[int, int]], weights: dict[tuple[int, int], float] | None = None) -> dict[int, int]:
+    """Node -> label of its community; the same input always gives the same answer."""
+    nodes = sorted(nodes)
+    edges = sorted(edges)
     try:
         from graspologic.partition import leiden
 
-        part = leiden([(str(a), str(b), 1.0) for a, b in edges], random_seed=42) if edges else {}
-        label = {n: int(part.get(str(n), -n)) for n in nodes}
+        part = leiden([(str(a), str(b), (weights or {}).get((a, b), 1.0)) for a, b in edges], random_seed=42) if edges else {}
+        return {n: int(part.get(str(n), -n - 1)) for n in nodes}
     except ImportError:
-        label = _label_propagation(nodes, edges)
+        return _label_propagation(nodes, edges)
+
+
+def detect(s: Session) -> dict[str, int]:
+    keys, edges = _graph(s)
+    nodes = sorted(keys)
+    label = partition(nodes, edges)
     # renumber by size
     sizes = Counter(label.values())
     order = {lbl: i for i, (lbl, _) in enumerate(sizes.most_common())}

@@ -81,7 +81,7 @@ export function changed(): void {
   window.dispatchEvent(new Event("rhz:changed"));
 }
 
-export type EntityType = "work" | "dataset" | "method" | "idea" | "claim" | "observation" | "topic" | "organism" | "modality";
+export type EntityType = "work" | "dataset" | "method" | "idea" | "claim" | "observation" | "topic" | "concept" | "organism" | "modality";
 /** Who something comes from: the paper, a model, or the user. */
 export type Origin = "paper" | "model" | "user";
 
@@ -154,7 +154,109 @@ export interface RecentWork {
 }
 export interface EdgeView {
   id: number; type: string; direction: "in" | "out"; status: string; confidence: number; evidence: string | null;
-  attrs: Record<string, unknown>; other: { id: number; key: string; type: EntityType; name: string; status: string };
+  attrs: Record<string, unknown> & { bases?: RelationBasis[] }; other: { id: number; key: string; type: EntityType; name: string; status: string };
+  papers?: Record<string, Named>;  // of the quotations a relation rests on
+}
+export interface Named { id: number; name: string; type: EntityType }
+/** The quoted words one side of a relation rests on. */
+export interface RelationRef { key?: string; work?: string; rxf?: string; path?: string; field?: string; text?: string; chunk_key?: string; locator?: Locator }
+/** A result there is, one that could be had with these data, or a hypothesis. */
+export type EvidenceStatus = "shown" | "potential" | "tentative";
+/** What a confirmed relation rests on. The same relation can rest on several. */
+export interface RelationBasis {
+  source_refs: RelationRef[]; target_refs: RelationRef[]; rationale?: string; conditions?: string; counterevidence?: string;
+  status_of_evidence?: EvidenceStatus; dependency?: "hard" | "usual"; generated_by?: "local" | "model" | "user"; reviewed_by?: string; model?: string;
+}
+/** What a model the user asked thinks of a possible relation. It settles nothing. */
+export interface RelationJudgement {
+  holds: "yes" | "no" | "cannot_tell"; type: string; rationale: string; conditions: string; counterevidence: string;
+  status_of_evidence: EvidenceStatus; dependency: "hard" | "usual" | "not_applicable"; confidence: number; model: string;
+}
+interface PaperRef { id: number; title: string; year: number | null }
+/** The payload and the context of a `relation` item. */
+export interface RelationQuestion {
+  type: string; src: string; dst: string; src_name: string; dst_name: string; source_refs: RelationRef[]; target_refs: RelationRef[]; rule: string;
+  status_of_evidence: EvidenceStatus; options: { type: string; src: string; dst: string }[]; more_evidence: boolean; judgement?: RelationJudgement;
+}
+export interface RelationSides {
+  src?: Named & { papers: PaperRef[] }; dst?: Named & { papers: PaperRef[] }; works: Record<string, { id: number; title: string }>;
+}
+export type Axis = "pattern" | "problem" | "principle";
+export interface ConceptFields { definition?: string; include?: string[]; exclude?: string[]; examples?: string[]; counter_examples?: string[] }
+/** The payload and the context of a `concept` item: a group that may be one, or who may belong to one. */
+export interface ConceptQuestion {
+  mode: "group" | "members"; axis: Axis; members: { key: string; type: EntityType; name: string; why: string; fit: number; weak?: boolean }[];
+  words?: string[]; near?: { key: string; name: string; similarity: number }[]; suggestion?: "merge" | null; more?: number;
+  proposal?: (ConceptFields & { name: string; model: string }) | null; concept?: string; concept_name?: string;
+}
+export interface ConceptSides {
+  members: Record<string, Named & { papers: PaperRef[] }>; concept: (ConceptFields & { id: number; name: string }) | null;
+  concepts: { id: number; key: string; name: string }[];
+}
+export interface ConceptOverview {
+  axes: Record<Axis, { concepts: { id: number; key: string; name: string; definition: string | null; members: number; older_definition: number }[]; unclassified: number }>;
+  assets: number; waiting: number; scan: Record<string, number>; new_papers: number; papers_per_scan: number; job: number | null;
+}
+/** What goes with an answer beyond one line. */
+export interface AnswerData extends ConceptFields {
+  name?: string; members?: string[]; into?: string;
+  type?: string; reverse?: boolean; rationale?: string; conditions?: string; counterevidence?: string; status_of_evidence?: EvidenceStatus; dependency?: "hard" | "usual";
+  text?: string; as?: FiledAs;
+}
+export type FiledAs = "claim_of" | "claim" | "observation" | "issue" | "idea" | "dataset" | "method";
+export interface Answered { id: number; status: string; decision_id?: number | null; extraction_id?: number; work_id?: number }
+export interface DigestSide extends Hit { papers: PaperRef[]; refs: { field: string | null; text: string | null; chunk_key: string | null }[] }
+export interface Digest {
+  since: string; ack_at: string | null; threshold: number; threshold_default: number; last_synthesis: string | null;
+  pairs: { item_id: number; score: number; a: Hit; b: Hit }[];
+  contradictions: { work: Hit; claim: Hit; evidence: string | null }[];
+  contradictions_pending_review: { item_id: number; new_text?: string; claim_text?: string }[];
+  relations: {
+    pending: { item_id: number; type: string; rule: string; score: number; status_of_evidence: EvidenceStatus; judgement: RelationJudgement | null;
+      src: DigestSide; dst: DigestSide }[];
+    waiting: number; held: number;
+    confirmed: Record<EvidenceStatus, { type: string; src: Hit; dst: Hit; rationale: string | null; conditions: string | null; counterevidence: string | null }[]>;
+  };
+}
+/** An entry of the library a finding was compared with, as it stood then. */
+export interface KnownEntry {
+  path: string | null; rxf: string | null; entity: string | null; kind: string | null; statement: string | null; stance: string | null;
+  evidence_type: string | null; logic_jump: boolean | null; boundary: string | null; evidence: string | null;
+}
+/** A question put to the library: what is known, and which passages may say more. Made on this computer. */
+export interface RereadPassage {
+  chunk_key: string; source_sha: string; source_kind: SourceKind; locator: Locator; file: string | null; snippet: string; clipped: [boolean, boolean];
+  reason: { by: "words" | "meaning" | "report"; terms: string[]; relevance: number | null; place?: string | null };
+  current_coverage: { state: "none" | "similar" | "same_place"; entries: { path: string; entity: string | null; text: string; same_place: boolean; score: number }[] };
+  context: unknown[]; estimated_tokens: number;
+}
+export interface RereadPaper {
+  work_key: string; work_id: number; title: string; year: number | null; on_topic: boolean; known_entries: number; passages: RereadPassage[];
+  missing_materials: { code: string; doc?: string; file?: string }[]; estimated_tokens: number; known_tokens: number;
+}
+export interface RereadPlan {
+  kind: string; version: number; query: string; asked: string; topic: { id: number; key: string; name: string } | null; within: boolean; created_at: string;
+  known: { entity_id: number; key: string; type: EntityType; name: string; relevance: number | null; sources: Source[]; evidence: Partial<Evidence>[] }[];
+  reports: (Pick<PassageHit, "chunk_key" | "work_key" | "work_id" | "title" | "year" | "role" | "file" | "locator" | "snippet" | "terms"> & { places: string[] })[];
+  papers: RereadPaper[];
+  estimate: { papers: number; passages: number; tokens: number; requests: number }; plan_hash: string;
+}
+/** What re-reading one passage brought up. */
+export interface RereadFinding {
+  verdict: "duplicate" | "condition" | "contrary" | "new" | "unverified"; said?: string | null; kind: string; text: string; conditions?: string | null; quote: string; why?: string | null;
+  reasons: string[]; evidence_type?: string | null; name?: string | null; accession?: string | null; place?: string | null;
+  passage: { chunk_key: string; source_sha: string; locator: Locator } | null; known: KnownEntry | null;
+  item_id?: number | null; asked_before?: boolean; question?: ReadQuestion | null;
+}
+/** The payload and the context of a `reread` item. */
+export interface RereadQuestion { work: string; work_name: string; run: string; query: string; model: string; finding: RereadFinding }
+export interface RereadSides {
+  work: { id: number; name: string } | null; known: (Named & { status: string }) | null; file: { link_key: string; name: string; doc: string; mime: string | null } | null;
+}
+/** One paper's part of a re-reading. */
+export interface RereadRound extends ReadRun {
+  query: string; title: string; passages: number; findings: RereadFinding[]; work: { id: number; key: string; name: string } | null;
+  open?: string; nothing_in?: string[]; unaccounted?: string[]; counts?: Record<string, number>; changed?: string | null;
 }
 export interface ExportView {
   extraction_id: number; depth: string; prompt_version: string | null; created_at: string; tldr: string[];
@@ -258,6 +360,7 @@ export interface JobView {
   result: Record<string, any> | null; error: string | null; created_at: string | null; started_at: string | null; finished_at: string | null;
   progress?: { step?: string; model?: string; done?: number; total?: number } | null;
   run?: ReadRun | null;
+  rounds?: RereadRound[];  // of a re-reading, one per paper
 }
 export interface FailedFile { name: string; report: string | null; repairable: string[]; has_pdf: boolean; modified: string }
 
@@ -361,11 +464,19 @@ export const api = {
   topicMap: (includeCandidates = false) => req<TopicMap>("GET", "/topic-map", undefined, { include_candidates: includeCandidates }),
   createTopic: (b: { name: string; definition?: string; examples?: string[]; counter_examples?: string[]; parent?: string }) =>
     req<{ topic_id: number; job_id: number | null }>("POST", "/topic", b),
-  review: (kind?: string, offset = 0) => req<{ items: ReviewItem[]; total: number; agent?: AgentSummary }>("GET", "/review", undefined, { kind, offset, limit: 50 }),
+  review: (kind?: string, first?: number, offset = 0) => req<{ items: ReviewItem[]; total: number; agent?: AgentSummary }>("GET", "/review", undefined, { kind, first, offset, limit: 50 }),
   applyAgent: (minConfidence = 0.8) => req<{ applied: number; by_action: Record<string, number> }>("POST", "/review/agent/apply", { min_confidence: minConfidence }),
-  resolve: (id: number, action: string, note?: string) => req<{ status: string }>("POST", `/review/${id}`, { action, note }),
+  resolve: (id: number, action: string, note?: string, data?: AnswerData) => req<Answered>("POST", `/review/${id}`, { action, note, data }),
+  concepts: () => req<ConceptOverview>("GET", "/concepts"),
+  /** Look for shared ideas or relations on this computer. `ask` lets the chosen model name or judge what waits, which costs money. */
+  discover: (kind: "concepts" | "relations", how: { full?: boolean; ask?: boolean; items?: number[] } = {}) => req<JobView>("POST", "/discovery", { kind, ...how }),
+  /** A search on this computer; nothing is sent anywhere. */
+  rediscover: (b: { query?: string; topic?: string; within?: boolean; works?: string[]; limit?: number }) => req<RereadPlan>("POST", "/rediscover", b),
+  reread: (b: { plan: RereadPlan; chunks: string[]; model: string; max_papers: number; max_chunks: number; max_calls: number; again?: string; resend?: boolean }) =>
+    req<{ jobs: JobView[]; already: { run_id: string; work_key: string; title: string; status: string }[]; left_out: { work_key: string; title: string; passages: string[] }[] }>("POST", "/reread", b),
+  rereads: () => req<{ jobs: JobView[] }>("GET", "/reread"),
   decide: (op: string, payload: Record<string, unknown>) => req<{ id: number; rebuild_job: number | null }>("POST", "/decision", { op, payload }),
-  decisions: (limit = 50, offset = 0) => req<{ decisions: Decision[] }>("GET", "/decisions", undefined, { limit, offset }),
+  decisions: (limit = 50, offset = 0) => req<{ decisions: Decision[]; names: Record<string, Named>; total: number }>("GET", "/decisions", undefined, { limit, offset }),
   revoke: (id: number) => req<{ revoked: number; changed: boolean; rebuild_job: number | null }>("DELETE", `/decision/${id}`),
   ingest: (text: string, filename: string) => req<any>("POST", "/ingest", { text, filename }),
   ingestFile: async (file: File, pdf?: File, repair = false) => {
@@ -393,7 +504,7 @@ export const api = {
   grade: (id: string, rating: number) => req<{ interval_days: number; due: string }>("POST", `/cards/${id}/grade`, { rating }),
   suspendCard: (id: string, entity = false) => req<{ suspended: boolean; cards: number }>("POST", `/cards/${id}/suspend`, { suspended: true, entity }),
   dismissReview: (kind: string, topic?: string) => req<{ dismissed: number }>("POST", "/review/dismiss", { kind, topic }),
-  digest: () => req<any>("GET", "/digest"),
+  digest: () => req<Digest>("GET", "/digest"),
   digestAck: () => req<{ ack_at: string }>("POST", "/digest/ack"),
   settings: () => req<Record<string, any>>("GET", "/settings"),
   patchSettings: (b: Record<string, unknown>) => req<Record<string, any>>("PATCH", "/settings", b),

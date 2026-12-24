@@ -40,7 +40,10 @@ def retro_tag(s: Session, topic_key: str, k: int | None = None) -> dict:
         raise LookupError(topic_key)
     definition = topic_definition(topic)
     qvec = embed_texts(s, [definition])[0]
-    cands = knn(s, qvec, types=["work", "dataset", "method", "idea", "observation"], k=k or th.retro_k)
+    k = k or th.retro_k
+    cands = knn(s, qvec, types=["work", "dataset", "method", "idea"], k=k)
+    # findings are many more than papers and assets: looked for beside them, not in their place
+    cands += knn(s, qvec, types=["claim", "observation"], k=max(1, k // 2))
     ents = [g.by_id(i) for i, _ in cands]
     ents = [e for e in ents if e is not None and g.edge(e, topic, "about") is None
             and g.edge(e, topic, "applicable_to") is None]

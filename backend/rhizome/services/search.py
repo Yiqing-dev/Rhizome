@@ -17,7 +17,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
-from ..db.models import SOURCE_EDGE_TYPES, Edge, Entity, EntityAlias, Work
+from ..db.models import ASSET_TYPES, SOURCE_EDGE_TYPES, Edge, Entity, EntityAlias, Work
 from ..db.session import fts_unavailable, has_fts
 from ..ml import get_reranker
 from ..text import norm, search_units
@@ -39,6 +39,9 @@ class Filters:
     tier: int | None = None
     topic: int | None = None  # topic entity id; its is_a subtree is included
     no_topic: bool = False  # only what has no topic, itself or through its papers
+    concept: str | None = None  # key or name of a concept: only what belongs to it
+    no_concept: str | None = None  # pattern | problem | principle: only assets without a concept of this kind
+    works: frozenset[str] | None = None  # only what these papers have (keys)
     include_candidates: bool = True
     scope: str = "assets"  # assets | reports | source | all
     logic_jump: bool | None = None  # only claims a paper states with (True) or without (False) a logic jump
@@ -123,6 +126,11 @@ def source_works(s: Session, ids: Iterable[int]) -> dict[int, list[dict[str, Any
     return out
 
 
+def papers_of(rows: list[dict[str, Any]], limit: int = 3) -> list[dict[str, Any]]:
+    """The papers among ``source_works`` rows, each once: one can both support and contradict a claim."""
+    return list({w["work_id"]: {"id": w["work_id"], "title": w["title"], "year": w["year"]} for w in rows}.values())[:limit]
+
+
 def _entities_linked_to(s: Session, targets: set[int], edge_types: tuple[str, ...]) -> set[int]:
     if not targets:
         return set()
@@ -142,7 +150,13 @@ def apply_filters(s: Session, ids: list[int], f: Filters) -> list[int]:
     ents = {e.id: e for e in s.execute(select(Entity).where(Entity.id.in_(ids))).scalars()}
     keep = [i for i in ids if i in ents and ents[i].type in f.types and ents[i].status != "rejected"
             and (f.include_candidates or ents[i].status != "candidate")]
-    needs_sources = any(v is not None for v in (f.organism, f.modality, f.year_min, f.year_max, f.tier, f.topic)) or f.no_topic
+    if f.concept:
+        mine = set(s.execute(_having(s, Edge.dst == _concept_id(s, f.concept))).scalars())
+        keep = [i for i in keep if i in mine]
+    if f.no_concept:
+        mine = set(s.execute(_having(s, Edge.dst.in_(_on_axis(s, f.no_concept)))).scalars())
+        keep = [i for i in keep if i not in mine and ents[i].type in ASSET_TYPES]
+    needs_sources = any(v is not None for v in (f.organism, f.modality, f.year_min, f.year_max, f.tier, f.topic, f.works)) or f.no_topic
     if not needs_sources and not f.edge_type:
         return keep
     src = source_works(s, keep)
@@ -150,6 +164,9 @@ def apply_filters(s: Session, ids: list[int], f: Filters) -> list[int]:
     def works_of(i: int) -> set[int]:
         return {i} if ents[i].type == "work" else {w["work_id"] for w in src[i]}
 
+    if f.works is not None:
+        mine = set(s.execute(select(Entity.id).where(Entity.key.in_(f.works))).scalars())
+        keep = [i for i in keep if works_of(i) & mine]
     if f.edge_type:
         keep = [i for i in keep if any(w["edge"] == f.edge_type for w in src[i])]
     for etype, name, rel in (("organism", f.organism, "of_organism"), ("modality", f.modality, "of_modality")):
@@ -192,7 +209,7 @@ MAX_EVIDENCE = 5  # shown per result
 
 
 def _bounded(f: Filters) -> bool:
-    return f.no_topic or any(v is not None for v in (f.organism, f.modality, f.year_min, f.year_max, f.tier, f.topic))
+    return f.no_topic or bool(f.concept or f.no_concept) or any(v is not None for v in (f.organism, f.modality, f.year_min, f.year_max, f.tier, f.topic, f.works))
 
 
 def search(s: Session, q: str, f: Filters | None = None, limit: int = 20, offset: int = 0,
@@ -383,6 +400,23 @@ def _fold(head: list[tuple[str, int]], rows: dict[int, Any], terms: list[str]) -
     return out, folded
 
 
+def _having(s: Session, *cond):
+    """Ids of what belongs to a concept."""
+    return select(Edge.src).where(Edge.type == "has_concept", Edge.status != "rejected", *cond)
+
+
+def _concept_id(s: Session, key: str) -> int:
+    from ..pipeline.graph import Graph
+
+    c = Graph(s).resolve_ref(key)
+    return c.id if c is not None and c.type == "concept" else -1
+
+
+def _on_axis(s: Session, axis: str) -> list[int]:
+    return [i for i, a in s.execute(select(Entity.id, Entity.attrs).where(Entity.type == "concept", Entity.status != "rejected"))
+            if (a or {}).get("axis") == axis]
+
+
 def _browse_query(s: Session, f: Filters):
     """The browse filters as one SQL query over entity ids (an exact count and a page at any
     offset, instead of filtering the 500 newest ids in Python)."""
@@ -395,6 +429,10 @@ def _browse_query(s: Session, f: Filters):
         q = q.where(Entity.type == "claim", exists(stated.where(jump)) if f.logic_jump else and_(exists(stated), ~exists(stated.where(jump))))
     if not f.include_candidates:
         q = q.where(Entity.status != "candidate")
+    if f.concept:
+        q = q.where(Entity.id.in_(_having(s, Edge.dst == _concept_id(s, f.concept))))
+    if f.no_concept:
+        q = q.where(Entity.type.in_(ASSET_TYPES), Entity.id.notin_(_having(s, Edge.dst.in_(_on_axis(s, f.no_concept)))))
 
     def via_work(cond):
         """``cond(work_id)`` holds for the entity itself (a work) or for one of its source papers."""

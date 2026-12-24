@@ -2,6 +2,7 @@
 import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, type OrganiseRun, type TopicMap } from "../api";
+import { ConceptPanel } from "../components/ConceptPanel";
 import TopicGraph from "../components/TopicGraph";
 import { EmptyState, Loading } from "../components/common";
 import { GraphIcon } from "../components/icons";
@@ -125,6 +126,7 @@ export default function MapPage() {
       {!!loose.data?.total && (
         <p><a href={href("search?types=observation&no_topic=true")}>{t("map.loose_observations", { n: loose.data.total })} →</a></p>
       )}
+      <ConceptPanel />
       <details className="panel disclosure">
         <summary><h2>{t("map.new_topic")}</h2><span className="hint">{t("map.new_topic_hint")}</span></summary>
         <form className="stack-sm" onSubmit={create}>

@@ -2,6 +2,8 @@
 import { Fragment, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, ApiError, errorText, type Card, type DocumentView, type EdgeView, type ExportView, type ReadRun } from "../api";
+import { AddToConcept, ConceptCard } from "../components/ConceptPanel";
+import { Bases, EvidencePill, strongest } from "../components/DiscoveryReview";
 import { Documents } from "../components/Documents";
 import { ClaimBalance, EdgeActions } from "../components/Evidence";
 import LocalGraph from "../components/LocalGraph";
@@ -14,7 +16,9 @@ import { href } from "../router";
 
 const NO_DOCS: DocumentView[] = [];
 const EDGE_ORDER = ["about", "applicable_to", "proposes", "uses", "produces", "evaluates", "supports", "contradicts", "records",
-  "extends", "relates_to", "cites", "is_a", "of_organism", "of_modality"];
+  "extends", "cites", "is_a", "of_organism", "of_modality", "relates_to", "has_concept", "solves", "validates", "complements", "shares_assumption",
+  "violates_assumption", "alternative_to", "generalizes", "inspired_by", "requires", "explains"];
+const SHAREABLE = ["dataset", "method", "idea", "claim", "observation"]; // what can stand under a concept
 
 /** Corrections as human decisions (each one listed under Decisions, where it can be undone). */
 function EditMenu({ card, onDone }: { card: Card; onDone: () => void }) {
@@ -57,6 +61,7 @@ function EditMenu({ card, onDone }: { card: Card; onDone: () => void }) {
         <datalist id={`merge-${card.id}`}>{cands.map((c) => <option key={c.key} value={c.key}>{c.name}</option>)}</datalist>
         <button disabled={!into.trim()} onClick={() => run("merge", { from: card.key, into: into.trim() }, t("edit.merge_confirm", { into: into.trim() }))}>{t("edit.merge")}</button>
       </div>
+      {SHAREABLE.includes(card.type) && card.status !== "rejected" && <AddToConcept card={card} onDone={(text, ok) => { setMsg({ ok, text }); if (ok) onDone(); }} />}
       <div className="row wrap">
         {card.type === "work"
           ? <button className="danger" onClick={() => run("retract", { work: card.key }, t("edit.retract_confirm"))}>{t("edit.retract")}</button>
@@ -72,7 +77,7 @@ function EdgeGroups({ card, onChanged }: { card: Card; onChanged: () => void }) 
   const { t } = useTranslation();
   const [extra, setExtra] = useState<Record<string, EdgeView[]>>({});
   const groups = Object.entries(card.edges)
-    .filter(([type]) => !(card.balance && (type === "supports" || type === "contradicts")))  // shown side by side above
+    .filter(([type]) => !(card.balance && (type === "supports" || type === "contradicts")) && !(card.type === "concept" && type === "has_concept"))  // shown above
     .sort(([a], [b]) => EDGE_ORDER.indexOf(a) - EDGE_ORDER.indexOf(b))
     .map(([type, edges]) => [type, [...edges, ...(extra[type] ?? [])]] as [string, EdgeView[]]);
   async function more(type: string, have: number) {
@@ -91,13 +96,15 @@ function EdgeGroups({ card, onChanged }: { card: Card; onChanged: () => void }) 
                 <span className="arrow">{e.direction === "out" ? "→" : "←"}</span>
                 <span>
                   <TypeBadge type={e.other.type} /> <EntityLink e={e.other} />
-                  {e.evidence ? <> · <span className="evidence">{e.evidence}</span></> : null}
+                  {e.evidence && !e.attrs?.bases ? <> · <span className="evidence">{e.evidence}</span></> : null}
                   {e.attrs?.evidence_type ? <span className="pill">{t(`evidence.${e.attrs.evidence_type}`)}</span> : null}
                   {e.attrs?.logic_jump ? <span className="pill warn">{t("paper.logic_jump")}</span> : null}
                   {e.attrs?.strength ? <span className={`pill s-${e.attrs.strength}`}>{t(`strength.${e.attrs.strength}`)}</span> : null}
                   {e.attrs?.boundary ? <span className="muted small"> · {String(e.attrs.boundary)}</span> : null}
-                  {e.attrs?.origin === "user" ? <span className="pill user">{t("origin.user")}</span> : null}
+                  {e.attrs?.origin === "user" && !e.attrs.bases ? <span className="pill user">{t("origin.user")}</span> : null}
+                  {e.attrs.bases ? <EvidencePill s={strongest(e.attrs.bases)} /> : null}
                   {e.status !== "auto" ? <span className="pill">{t(`status.${e.status}`)}</span> : null}
+                  <Bases e={e} />
                 </span>
                 <EdgeActions src={e.direction === "out" ? card.key : e.other.key} dst={e.direction === "out" ? e.other.key : card.key} type={e.type} status={e.status} onChanged={onChanged} />
               </li>
@@ -331,7 +338,8 @@ export default function EntityPage({ id }: { id: number }) {
               {c.attrs.venue ? <span>{c.attrs.venue}</span> : null}
             </div>
           </header>
-          {c.type === "work" ? <PaperCard card={c} onChanged={() => card.reload()} /> : <AssetAttrs card={c} />}
+          {c.type === "work" ? <PaperCard card={c} onChanged={() => card.reload()} />
+            : c.type === "concept" ? <ConceptCard key={c.id} card={c} onChanged={card.reload} /> : <AssetAttrs card={c} />}
           {c.id === id && <PaperStatements card={c} onChanged={card.reload} />}
           {c.type === "observation" && c.id === id ? <Derive key={c.key} card={c} onDone={card.reload} /> : null}
           <EditMenu card={c} onDone={card.reload} />
@@ -345,7 +353,7 @@ export default function EntityPage({ id }: { id: number }) {
                 {related.loading && !related.data && <p className="muted small">{t("common.loading")}</p>}
                 {related.data && related.data.related.length === 0 && <p className="muted small">{t("entity.no_related")}</p>}
                 <ul className="related">
-                  {(related.data?.related ?? []).map((r: any) => (
+                  {(related.data?.related ?? []).filter((r: any) => !(c.edges.has_concept ?? []).some((e) => e.other.id === r.id)).map((r: any) => (
                     <li key={r.work_id ?? r.id}>
                       <a href={href(`entity/${r.work_id ?? r.id}`)}>{r.title ?? r.name}</a>
                       {r.via ? (

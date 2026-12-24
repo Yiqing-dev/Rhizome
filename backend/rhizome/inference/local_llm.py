@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .prompts import BREADTH, CARD, TOPIC_RELATION
+from .prompts import BREADTH, CARD, CONCEPT, CONCEPT_AXIS, TOPIC_RELATION, concept_answer
 
 
 class LocalLlamaBackend:
@@ -21,12 +21,12 @@ class LocalLlamaBackend:
 
         self._llm = Llama(model_path=str(model_path), n_ctx=2048, verbose=False)
 
-    def _ask(self, system: str, user: str, schema: dict) -> dict | None:
+    def _ask(self, system: str, user: str, schema: dict, max_tokens: int = 256) -> dict | None:
         out = self._llm.create_chat_completion(
             messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
             response_format={"type": "json_object", "schema": schema},
             temperature=0.0,
-            max_tokens=256,
+            max_tokens=max_tokens,
         )
         try:
             return json.loads(out["choices"][0]["message"]["content"])
@@ -47,3 +47,7 @@ class LocalLlamaBackend:
         system, schema = CARD
         r = self._ask(system, asset_text, schema)
         return (r["q"], r["a"]) if r else None
+
+    def propose_concept(self, axis, members):
+        system, schema = CONCEPT
+        return concept_answer(self._ask(system.format(axis=CONCEPT_AXIS[axis]), members[:2500], schema, max_tokens=700))

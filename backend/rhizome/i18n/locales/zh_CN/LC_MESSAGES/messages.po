@@ -13,6 +13,12 @@ msgstr "反对该命题"
 msgid "cli.attached"
 msgstr "  一并存入：{file}（{doc}）"
 
+msgid "cli.discover_concepts"
+msgstr "已查看 {scanned} 项资产：{groups} 个可能的概念、{members} 个可能的成员已进入审核队列。"
+
+msgid "cli.discover_relations"
+msgstr "已查看 {scanned} 个来源：{queued} 个问题进入审核队列，另有 {held} 个来源的发现稍后送审，还有 {left} 个来源待查看。"
+
 msgid "cli.index_partial"
 msgstr "索引尚未完成，结果可能不全：应用会在后台补完，也可以运行 rhz reindex。"
 
@@ -28,11 +34,62 @@ msgstr "这份快照不含报告和全文：它们只留在存放文献库的电
 msgid "cli.only_rxf"
 msgstr "目前只有 RXF：还没有挂载报告、PDF 或补充材料（rhz attach）。"
 
+msgid "cli.plan_already"
+msgstr "同一问题已读过：{title}。要再读一轮请加 --again 编号。"
+
+msgid "cli.plan_done"
+msgstr "读完 {papers} 篇，{n} 条待审核，{calls} 次请求，{tokens} tokens。"
+
+msgid "cli.plan_first"
+msgstr "先生成计划（rhz rediscover 问题 --out plan.json）并看过再执行"
+
+msgid "cli.plan_has"
+msgstr "库里已有相近条目"
+
+msgid "cli.plan_known"
+msgstr "库里已有："
+
+msgid "cli.plan_left"
+msgstr "计划中另有 {n} 个片段因上限或选择未包含。"
+
+msgid "cli.plan_or_topic"
+msgstr "--plan 和 --topic 选一个"
+
+msgid "cli.plan_passages"
+msgstr "论文原文中可能遗漏的片段："
+
+msgid "cli.plan_reports"
+msgstr "报告里提到（只是线索，不算证据）："
+
+msgid "cli.plan_sending"
+msgstr "正在把以上片段发给 {model}，最多 {calls} 次请求。"
+
+msgid "cli.plan_total"
+msgstr "共 {papers} 篇论文、{passages} 个片段，约 {tokens} tokens，{requests} 次请求（需要纠错时会多）"
+
+msgid "cli.plan_unprocessed"
+msgstr "未完成：{title}（{code}）"
+
+msgid "cli.plan_written"
+msgstr "计划已写入 {path}，没有发送任何内容。"
+
 msgid "cli.reindex_done"
 msgstr "索引已更新：整理 {papers} 篇论文，读取 {files} 个文件，新增 {vectors} 个向量。"
 
 msgid "cli.reindex_queued"
 msgstr "已排队，任务编号 {id}。"
+
+msgid "concept.merge_target"
+msgstr "请选择一个同类的已有概念来归入。"
+
+msgid "concept.needs_name"
+msgstr "请给这个概念起一个名字（几个词即可）。"
+
+msgid "concept.no_members"
+msgstr "请至少选择一项属于它的资产。"
+
+msgid "concept.not_offered"
+msgstr "只能选择这个问题里列出的资产。"
 
 msgid "doc.bad_doc"
 msgstr "短名只能含字母、数字、- 和 _，最多 32 个字符。"
@@ -87,6 +144,84 @@ msgstr "文件太大。"
 
 msgid "doc.unreadable"
 msgstr "文件损坏或无法读取。"
+
+msgid "plan.bad_limit"
+msgstr "上限设置无效。"
+
+msgid "plan.bad_run_id"
+msgstr "新一轮的编号须为 4 到 64 个字母、数字、点、横线或下划线。"
+
+msgid "plan.model_changed"
+msgstr "设置里的模型已更换，请重新确认。"
+
+msgid "plan.no_paper"
+msgstr "没有这篇论文。"
+
+msgid "plan.no_question"
+msgstr "请给出问题或主题。"
+
+msgid "plan.no_topic"
+msgstr "没有这个主题。"
+
+msgid "plan.not_a_plan"
+msgstr "这不是本版本的计划文件。"
+
+msgid "plan.not_in_plan"
+msgstr "计划里没有这一项。"
+
+msgid "plan.nothing_chosen"
+msgstr "没有选中任何片段。"
+
+msgid "plan.over_limit"
+msgstr "选中的数量超过上限。"
+
+msgid "plan.plan_altered"
+msgstr "计划生成后被改动过。请用选项选择论文和片段，不要直接改文件。"
+
+msgid "plan.plan_expired"
+msgstr "计划生成后资料库有变化，请重新生成。"
+
+msgid "plan.reader_unavailable"
+msgstr "尚未设置可用的阅读模型。"
+
+msgid "plan.unknown_outcome"
+msgstr "之前有请求结果不明，再发可能重复计费；确认要发请加 --resend。"
+
+msgid "relation.not_possible"
+msgstr "这两项之间不能建立这种关系。"
+
+msgid "relation.rule_assumption"
+msgstr "双方写明了同类的假设。"
+
+msgid "relation.rule_broader"
+msgstr "双方是同类说法，其中一方的适用范围可能更广。"
+
+msgid "relation.rule_explanation"
+msgstr "一方描述了观察到的现象，另一方可能解释它。"
+
+msgid "relation.rule_gap"
+msgstr "一方缺少的内容，另一方有描述。"
+
+msgid "relation.rule_named"
+msgstr "一方在文中提到了另一方。"
+
+msgid "relation.rule_prerequisite"
+msgstr "一方写明了所需条件，另一方描述了与之相近的内容。"
+
+msgid "relation.rule_problem"
+msgstr "一方留下了未解决的问题，另一方描述了可能解决它的方法。"
+
+msgid "relation.rule_same_principle"
+msgstr "双方依据同一个原理。"
+
+msgid "relation.rule_same_task"
+msgstr "双方的输入和输出属于同一类。"
+
+msgid "relation.rule_validation"
+msgstr "一方的说法还需要检验，另一方描述了可能用来检验的数据。"
+
+msgid "relation.rule_violation"
+msgstr "一方写明了限制或假设，另一方的特征可能与之冲突。"
 
 msgid "review.no_place"
 msgstr "未给出位置"

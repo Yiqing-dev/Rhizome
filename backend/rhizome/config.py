@@ -188,6 +188,9 @@ class Thresholds(BaseModel):
     recall_good: float = 0.5  # >= : a good match; below: a possible one
     recall_limit: int = 5  # results for a text with one question; a longer plan gets two per question
     synthesis_sim: float = 0.55
+    # Two statements of different papers this alike are worth a question (services/relations.py). On 12
+    # hand-written pairs of a need and what meets it, 0.3 keeps 7 and lets through 2 in 100 unrelated ones.
+    relation_sim: float = 0.3
     topic_relation_min: float = 0.35  # reranker score from which a new topic's neighbour is worth a breadth question
     code_sim_min: float = 0.2  # recall from code: vector similarity below which a snippet is ignored
     code_rel_min: float = 0.3  # ... and reranker relevance below which an asset is not shown
@@ -206,8 +209,9 @@ class Thresholds(BaseModel):
 # Starting points per model. Embedder rows hold the bars on vector similarity, reranker rows the bars
 # on reranker scores: the two are chosen independently.
 THRESHOLD_PROFILES: dict[str, dict[str, float]] = {
-    "bge-m3": {"synthesis_sim": 0.62, "code_sim_min": 0.3},
-    "e5-small": {"synthesis_sim": 0.88, "code_sim_min": 0.78},  # its cosines sit between 0.75 and 1
+    "bge-m3": {"synthesis_sim": 0.62, "relation_sim": 0.55, "code_sim_min": 0.3},  # relation_sim: not measured
+    # its cosines sit between 0.75 and 1; relation_sim on the same 12 pairs: 10 kept, 4 in 100 unrelated
+    "e5-small": {"synthesis_sim": 0.88, "relation_sim": 0.87, "code_sim_min": 0.78},
     # recall_min on 56 SciFact questions over 2,000 papers: 0.05 finds 40 of them with 2.4 results each,
     # 0.35 found 24; from 0.5 on, three in four results are papers the question was written from
     "bge-reranker-v2-m3": {"merge_auto": 0.92, "merge_review": 0.45, "recall_min": 0.05, "retro_rerank_min": 0.35,

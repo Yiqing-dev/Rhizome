@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../api";
+import { DigestRelations } from "../components/DigestRelations";
 import { EmptyState, EntityLink, Loading, TypeBadge } from "../components/common";
 import { LinkIcon } from "../components/icons";
 import { useJob, useLoad } from "../hooks";
@@ -25,8 +26,10 @@ export default function DigestPage() {
           <h1>{t("digest.title")}</h1>
           <p className="sub">{t("digest.hint")}</p>
         </div>
+        <div className="row wrap">
         <button onClick={nightly.start} disabled={nightly.running}>{nightly.running ? t("jobs.running") : t("digest.run_now")}</button>
         <button className="ghost" onClick={() => api.digestAck().then(() => d.reload())}>{t("digest.mark_read")}</button>
+        </div>
       </div>
       {nightly.job?.status === "failed" && <div className="notice error"><pre>{nightly.job.error}</pre></div>}
       {d.data && (
@@ -42,10 +45,12 @@ export default function DigestPage() {
       <Loading error={d.error} loading={d.loading && !d.data} skeleton="digest" />
       {d.data && (
         <>
+          <DigestRelations r={d.data.relations} onChanged={d.reload} />
           <section className="stack-sm">
             <h3>{t("digest.pairs")}</h3>
+            {d.data.pairs.length > 0 && <p className="hint">{t("digest.pairs_hint")}</p>}
             {!d.data.pairs.length && <EmptyState icon={<LinkIcon />} title={t("digest.no_pairs")} hint={t("digest.no_pairs_hint")} />}
-            {d.data.pairs.map((p: any) => (
+            {d.data.pairs.map((p) => (
               <div className="card pair" key={p.item_id}>
                 <div className="side"><div className="lbl"><TypeBadge type={p.a.type} /></div><div className="name"><EntityLink e={p.a} /></div></div>
                 <div className="link-mark"><b>⇄</b><span>{t("digest.similarity")}</span><span className="mono">{p.score.toFixed(2)}</span></div>
@@ -63,11 +68,11 @@ export default function DigestPage() {
             <h3>{t("digest.contested")}</h3>
             {!d.data.contradictions.length && !d.data.contradictions_pending_review.length && <p className="muted small">{t("digest.no_contested")}</p>}
             <ul className="plain related">
-              {d.data.contradictions.map((c: any, i: number) => (
+              {d.data.contradictions.map((c, i) => (
                 <li key={i}><EntityLink e={c.work} /> <span className="error">⟂</span> <EntityLink e={c.claim} />
                   {c.evidence ? <> · <span className="evidence">{c.evidence}</span></> : null}</li>
               ))}
-              {d.data.contradictions_pending_review.map((c: any) => (
+              {d.data.contradictions_pending_review.map((c) => (
                 <li key={c.item_id}><span className="pill warn" style={{ marginLeft: 0 }}>{t("status.pending")}</span> {c.new_text} <span className="error">⟂</span> {c.claim_text}</li>
               ))}
             </ul>

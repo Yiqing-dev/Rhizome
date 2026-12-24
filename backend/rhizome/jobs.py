@@ -35,9 +35,10 @@ def handler(kind: str):
 # Kinds whose result only depends on the library state: a second request while one is still
 # queued is the same work, so it is coalesced instead of running the whole thing twice.
 COALESCE = ("rebuild", "nightly", "enrich", "agent_review", "organise_tree", "make_cards", "download_model",
-            "index_documents")
+            "index_documents", "discover_concepts", "discover_relations", "judge_relations")
 # Kinds that read files or may cost money: only their own routes queue them, with a payload they checked.
-DEDICATED = ("read_paper", "ingest_batch", "index_documents", "download_model")
+DEDICATED = ("read_paper", "ingest_batch", "index_documents", "download_model", "discover_concepts", "discover_relations",
+             "judge_relations", "reread")
 # Kinds that mostly wait for the network, for minutes: the worker runs them beside the queue, so
 # imports go on meanwhile.
 ASIDE = ("download_model",)
@@ -98,6 +99,12 @@ def job_view(j: Job) -> dict[str, Any]:
 
         run = s.get(ReadingRun, j.payload["run"])
         out["run"] = view(s, run) if run is not None else None
+    if j.kind == "reread" and s is not None:
+        from .db.models import ReadingRun
+        from .inference.reread import view as round_of
+
+        found = [s.get(ReadingRun, r["run"]) for r in (j.payload or {}).get("runs", [])]
+        out["rounds"] = [round_of(s, run) for run in found if run is not None]
     return out
 
 
@@ -378,6 +385,56 @@ def _index_documents(s: Session, p: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _slices(job_id: int | None) -> Callable[[], str | None]:
+    """For a long local job: ``cancelled`` when the user stopped it, ``partial`` when its slice is over."""
+    import time
+
+    until = time.monotonic() + INDEX_SLICE
+    return lambda: "cancelled" if cancel_requested(job_id) else "partial" if time.monotonic() > until else None
+
+
+@handler("discover_concepts")
+def _discover_concepts(s: Session, p: dict[str, Any]) -> dict[str, Any]:
+    """What assets have in common (services/concepts.py): what is new since the last scan, everything
+    (``full``), who may belong to one concept (``concept``), or names for groups (``items``)."""
+    from .services import concepts
+
+    job_id = CURRENT_JOB.get()
+    stop, ask = _slices(job_id), bool(p.get("ask"))
+    if p.get("items"):
+        return {"status": "done", "named": concepts.name_groups(s, ask=ask, item_ids=p["items"], stop=stop)}
+    progress = lambda step, done, total: set_progress(job_id, {"step": step, "done": done, "total": total})  # noqa: E731
+    if p.get("concept"):
+        out = concepts.match(s, p["concept"], stop=stop, progress=progress)
+    else:
+        out = concepts.discover(s, full=bool(p.get("full")), ask=ask, stop=stop, progress=progress)
+    if out["status"] == "partial":  # the vectors made so far are kept
+        out["next_job"] = enqueue(s, "discover_concepts", {k: p[k] for k in ("concept", "ask") if p.get(k)}).id
+    return out
+
+
+@handler("discover_relations")
+def _discover_relations(s: Session, p: dict[str, Any]) -> dict[str, Any]:
+    """What findings of different papers have to do with each other (services/relations.py). Local."""
+    from .services import relations
+
+    job_id = CURRENT_JOB.get()
+    out = relations.discover(s, full=bool(p.get("full")), stop=_slices(job_id),
+                             progress=lambda step, done, total: set_progress(job_id, {"step": step, "done": done, "total": total}))
+    if out["status"] == "partial":
+        out["next_job"] = enqueue(s, "discover_relations", {}).id
+    return out
+
+
+@handler("judge_relations")
+def _judge_relations(s: Session, p: dict[str, Any]) -> dict[str, Any]:
+    """Ask Claude about questions on relations; only ever queued by the user."""
+    from .services import relations
+
+    job_id = CURRENT_JOB.get()
+    return relations.judge(s, item_ids=p.get("items"), stop=lambda: "cancelled" if cancel_requested(job_id) else None)
+
+
 def request_cancel(s: Session, job_id: int) -> Job | None:
     """Ask a job to stop at the next point where nothing is lost. One that has not started never does;
     kinds that cannot stop run to their end."""
@@ -391,6 +448,11 @@ def request_cancel(s: Session, job_id: int) -> Job | None:
         from .db.models import ReadingRun
 
         s.execute(update(ReadingRun).where(ReadingRun.run_id == j.payload["run"]).values(status="cancelled", error_code="cancelled"))
+    elif j.kind == "reread":
+        from .db.models import ReadingRun
+
+        mine = [r["run"] for r in (j.payload or {}).get("runs", [])]
+        s.execute(update(ReadingRun).where(ReadingRun.run_id.in_(mine), ReadingRun.status == "queued").values(status="cancelled", error_code="cancelled"))
     s.flush()
     s.refresh(j)
     return j
@@ -414,7 +476,7 @@ def _retro(s: Session, p: dict[str, Any]) -> dict[str, Any]:
 def _nightly(s: Session, p: dict[str, Any]) -> dict[str, Any]:
     from .pipeline.graph import Graph
     from .pipeline.materialize import promote_topics
-    from .services import communities, synthesis
+    from .services import communities, concepts, relations, synthesis
 
     comm = communities.detect(s)
     promoted = promote_topics(Graph(s))
@@ -424,10 +486,13 @@ def _nightly(s: Session, p: dict[str, Any]) -> dict[str, Any]:
     from datetime import datetime
 
     if p.get("force_synthesis") or not last or utcnow() - datetime.fromisoformat(last) >= timedelta(days=7):
-        # catch up on everything added since the last batch (weeks without a run included)
-        out["synthesis_candidates"] = synthesis.generate_candidates(
-            s, days=7, since=datetime.fromisoformat(last) if last else None)
+        # everything added since the last batch is on the list (weeks without a run, a run that failed)
+        out["synthesis_candidates"] = synthesis.generate_candidates(s)
         _kv_set(s, "last_synthesis", {"at": utcnow().isoformat()})
+    if concepts.due(s) and not running(s, "discover_concepts"):
+        out["concepts_job"] = enqueue(s, "discover_concepts", {}).id
+    if relations.due(s) and not running(s, "discover_relations"):
+        out["relations_job"] = enqueue(s, "discover_relations", {}).id
     _kv_set(s, "last_nightly", {"at": utcnow().isoformat()})
     maybe_agent_review(s)
     if not get_settings().offline:
@@ -502,6 +567,16 @@ def _read_paper(s: Session, p: dict[str, Any]) -> dict[str, Any]:
         except OSError:
             pass
     return out
+
+
+@handler("reread")
+def _reread(s: Session, p: dict[str, Any]) -> dict[str, Any]:
+    """Read the passages the user chose again, paper by paper (inference/reread.py). Only its own route queues
+    it; what is sent is checked once more there."""
+    from .inference.reread import go
+
+    job_id = CURRENT_JOB.get()
+    return go(s, p, progress=lambda x: set_progress(job_id, {**x, "at": utcnow().isoformat()}), cancelled=lambda: cancel_requested(job_id))
 
 
 def maybe_agent_review(s: Session) -> Job | None:

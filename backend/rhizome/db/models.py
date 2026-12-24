@@ -44,14 +44,24 @@ class Base(DeclarativeBase):
 
 # ---- entity / edge vocabularies -------------------------------------------------
 
-ENTITY_TYPES = ("work", "dataset", "method", "idea", "claim", "observation", "topic", "organism", "modality")
+ENTITY_TYPES = ("work", "dataset", "method", "idea", "claim", "observation", "topic", "organism", "modality", "concept")
 ASSET_TYPES = ("dataset", "method", "idea", "claim", "observation")
 # from a paper to what it brought
 SOURCE_EDGE_TYPES = ("proposes", "uses", "produces", "evaluates", "supports", "contradicts", "records")
+# what connects two papers' findings: proposed by services/relations.py, an edge only once the user agrees
+RELATION_TYPES = ("solves", "validates", "complements", "shares_assumption", "violates_assumption", "alternative_to",
+                  "generalizes", "inspired_by", "requires", "explains")
+SYMMETRIC_RELATIONS = ("complements", "shares_assumption", "alternative_to")
 EDGE_TYPES = (
     "about", "applicable_to", *SOURCE_EDGE_TYPES, "extends", "cites", "is_a", "of_organism", "of_modality",
     "relates_to",  # a user insight or an observation pointing at the claim / method / ... it is about
+    "has_concept",  # an asset and an idea, a question or a principle it shares with others (services/concepts.py)
+    *RELATION_TYPES,
 )
+# What nearly everything hangs on: shown, but nothing is "close" because both have it.
+HUB_TYPES = ("organism", "modality", "concept")
+# The three independent ways assets are grouped: a line of thought, a question, a general principle.
+CONCEPT_AXES = ("pattern", "problem", "principle")
 EDGE_STATUS = ("auto", "confirmed", "rejected")
 
 
@@ -306,6 +316,24 @@ class ReadingStage(Base):
     error_code: Mapped[str | None] = mapped_column(String(32))
     started_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class DiscoveryState(Base):
+    """What the background scans for ideas and relations have been through, by source and version of it.
+    A source waits here until it was really looked at, so a stopped scan leaves nothing out."""
+
+    __tablename__ = "discovery_state"
+    __table_args__ = (UniqueConstraint("task", "source_key", "source_revision", name="uq_discovery_state"),
+                      Index("ix_discovery_state_task", "task", "status"))
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    task: Mapped[str] = mapped_column(String(32))
+    source_key: Mapped[str] = mapped_column(String(255))
+    source_revision: Mapped[str] = mapped_column(String(64))
+    # pending | done | failed | old (was here before the scans existed: only a full scan reads it)
+    status: Mapped[str] = mapped_column(String(16), default="pending")
+    retry_count: Mapped[int] = mapped_column(Integer, default=0)
+    result_ref: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
 
 class ReviewCard(Base):

@@ -67,7 +67,7 @@ def main(ctx: typer.Context, data_dir: Optional[Path] = typer.Option(None, envva
 # Commands that change the library or need it to be the real one: refused in snapshot mode.
 WRITE_COMMANDS = frozenset({"serve", "mcp", "watch", "ingest", "decide", "undo", "retract", "reject", "rename", "alias",
                             "merge", "topic", "rebuild", "nightly", "enrich", "snapshot", "sync", "data-dir",
-                            "backups", "restore", "backup", "review", "gc", "edit", "recover", "attach", "reindex", "read"})
+                            "backups", "restore", "backup", "review", "gc", "edit", "recover", "attach", "reindex", "read", "discover"})
 
 
 def _require_writable() -> None:
@@ -322,6 +322,7 @@ def search(q: str, type: Optional[str] = typer.Option(None, "--type", "-t", help
            scope: str = typer.Option("assets", help="assets (with what each paper says about them), reports, source or all"),
            logic_jump: Optional[bool] = typer.Option(None, "--logic-jump/--no-logic-jump",
                                                      help="only claims stated with (without) a logic jump"),
+           concept: Optional[str] = typer.Option(None, help="only what belongs to this concept (name or key)"),
            limit: int = 20, offset: int = 0) -> None:
     """Hybrid search over assets, the evidence behind them, reports and full texts."""
     from .pipeline.evidence_index import PUBLIC_SCOPES
@@ -332,6 +333,8 @@ def search(q: str, type: Optional[str] = typer.Option(None, "--type", "-t", help
     more = {} if scope == "assets" else {"scope": scope}
     if logic_jump is not None:
         more["logic_jump"] = logic_jump
+    if concept:
+        more["concept"] = concept
     hits = c.search(q, types=type, organism=organism, modality=modality, year_min=year_min,
                     year_max=year_max, edge_type=edge_type, limit=limit, offset=offset, **more)
     if _out(hits):
@@ -343,6 +346,170 @@ def search(q: str, type: Optional[str] = typer.Option(None, "--type", "-t", help
         for v in (h.get("matched_evidence") or [])[:2]:
             typer.echo(_evidence_line(v))
     _index_hint(c, scope)
+
+
+@app.command()
+def discover(kind: str = typer.Option("concepts", help="concepts: what assets of different topics have in common; "
+                                                    "relations: what findings of different papers have to do with each other"),
+             full: bool = typer.Option(False, help="Look at the whole library, not only at what is new"),
+             ask: bool = typer.Option(False, help="Allow asking the chosen model: for names of concepts, or (relations) for "
+                                                  "its opinion on the questions waiting. Claude costs money and gets the "
+                                                  "statements in question"),
+             wait: bool = typer.Option(True, "--wait/--no-wait", help="Wait until it is done")) -> None:
+    """Look for what belongs together, on this computer. Finds go to the review queue as questions."""
+    _require_writable()
+    if kind not in DISCOVERY:
+        raise typer.BadParameter(", ".join(DISCOVERY), param_hint="--kind")
+    j = _client().discover(kind, full, ask, wait)
+    if j.get("status") == "failed":
+        typer.secho(j.get("error") or "failed", fg="red", err=True)
+        raise typer.Exit(1)
+    if _out(j):
+        return
+    r = j.get("result") or {}
+    if not r:
+        typer.echo(_("cli.reindex_queued", id=j["id"]))
+        return
+    if kind == "relations":
+        if r.get("skipped"):
+            typer.secho(_("cli.agent_skipped", reason=r["skipped"]), fg="yellow")
+            raise typer.Exit(1)
+        if "judged" in r:
+            typer.echo(_("cli.agent_done", judged=r["judged"], cached=0, failed=r.get("failed", 0), remaining=r.get("remaining", 0)))
+        else:
+            typer.echo(_("cli.discover_relations", scanned=r.get("scanned", 0), queued=r.get("queued", 0), held=r.get("held", 0), left=r.get("left", 0)))
+        return
+    typer.echo(_("cli.discover_concepts", scanned=r.get("scanned", 0), groups=r.get("groups", 0), members=r.get("members", 0)))
+
+
+DISCOVERY = ("concepts", "relations")
+
+
+# ---- looking again ----------------------------------------------------------------------------------
+
+def _refused(r: dict[str, Any]) -> None:
+    """End with the reason when a plan or a choice from one was not accepted."""
+    if r.get("ok") is not False:
+        return
+    e = r.get("error")
+    if isinstance(e, dict) and e.get("code"):
+        rest = {k: v for k, v in e.items() if k != "code"}
+        typer.secho(_("plan." + e["code"]) + (f"  {json.dumps(rest, ensure_ascii=False)}" if rest else ""), fg="red", err=True)
+    else:
+        typer.secho(str(e), fg="red", err=True)
+    raise typer.Exit(2)
+
+
+def _show_plan(p: dict[str, Any]) -> None:
+    if p["known"]:
+        typer.secho(_("cli.plan_known"), bold=True)
+        for h in p["known"][:6]:
+            typer.echo(f"  {h['type']:<11} {_clip(h['name'], 90)}")
+    if p["reports"]:
+        typer.secho(_("cli.plan_reports"), bold=True)
+        for c in p["reports"][:4]:
+            typer.echo(f"  {_clip(c['title'], 50)} · {_clip(' '.join(c['snippet'].split()), 90)}")
+    typer.secho(_("cli.plan_passages"), bold=True)
+    for w in p["papers"]:
+        gaps = ", ".join(m["code"] + (f" ({m.get('file') or m['doc']})" if m.get("doc") else "") for m in w["missing_materials"])
+        typer.echo(f"  {_clip(w['title'], 80)}  [{w['work_key']}]" + (f"  ⚠ {gaps}" if gaps else ""))
+        for x in w["passages"]:
+            have = "" if x["current_coverage"]["state"] == "none" else "  = " + _("cli.plan_has")
+            typer.echo(f"    {x['chunk_key'][:12]}  {_where(x)}  ~{x['estimated_tokens']}{have}\n        “{_clip(' '.join(x['snippet'].split()), 160)}”")
+    e = p["estimate"]
+    typer.echo(_("cli.plan_total", papers=e["papers"], passages=e["passages"], tokens=e["tokens"], requests=e["requests"]))
+
+
+@app.command()
+def rediscover(question: str, topic: Optional[str] = typer.Option(None, help="A topic (name or key) the question belongs to"),
+               within: bool = typer.Option(False, help="Only the papers of --topic"),
+               paper: Optional[list[str]] = typer.Option(None, help="Only this paper (its key); can be given several times"),
+               limit: int = typer.Option(30, help="Passages at most"),
+               out: Optional[Path] = typer.Option(None, help="Write the plan to this file, for rhz reread")) -> None:
+    """What the library knows about a question, and which passages of its papers may say more. Only a search
+    on this computer: nothing is sent or changed."""
+    p = _client(create=False).rediscover(question, topic, within, paper, limit)
+    _refused(p)
+    _write_plan(p, out)
+
+
+def _write_plan(p: dict[str, Any], out: Path | None) -> None:
+    if out is not None:
+        out.write_text(json.dumps(p, ensure_ascii=False, indent=2), "utf-8")
+    if _out(p):
+        return
+    _show_plan(p)
+    if out is not None:
+        typer.echo(_("cli.plan_written", path=str(out)))
+
+
+@app.command()
+def reread(plan: Optional[Path] = typer.Option(None, exists=True, dir_okay=False, help="A plan written by rhz rediscover --out"),
+           topic: Optional[str] = typer.Option(None, help="Instead of a plan: look for what may be missing on this topic (a preview)"),
+           execute: bool = typer.Option(False, "--execute", help="Send the passages of --plan to the chosen model. Costs money"),
+           paper: Optional[list[str]] = typer.Option(None, help="Only this paper of the plan (its key); several times"),
+           passage: Optional[list[str]] = typer.Option(None, help="Only this passage of the plan (its id, or how it begins); several times"),
+           max_papers: int = typer.Option(2, help="Papers at most"), max_chunks: int = typer.Option(6, help="Passages at most"),
+           max_calls: int = typer.Option(4, help="Requests at most, corrections and repeats included"),
+           again: Optional[str] = typer.Option(None, help="Read once more what was read before: an id of your own for the new round"),
+           resend: bool = typer.Option(False, help="Send a request again although nobody knows whether the first one arrived"),
+           out: Optional[Path] = typer.Option(None, help="Write the preview's plan to this file")) -> None:
+    """Read chosen passages again with a question. Without --execute this only shows what would be sent. What
+    comes back goes to the review queue, one finding at a time."""
+    from .services.rediscover import PlanRefused, choose
+
+    if (plan is None) == (topic is None):
+        raise typer.BadParameter(_("cli.plan_or_topic"), param_hint="--plan")
+    if execute:
+        _require_writable()
+        if plan is None:
+            raise typer.BadParameter(_("cli.plan_first"), param_hint="--execute")
+    if plan is None:
+        p = _client(create=False).rediscover("", topic)
+        _refused(p)
+        _write_plan(p, out)
+        return
+    try:
+        p = json.loads(plan.read_text("utf-8-sig"))
+        ids = [x["chunk_key"] for w in p["papers"] for x in w["passages"]] if isinstance(p, dict) and passage else []
+        chosen, left = choose(p, chunks=[k for k in ids if any(k.startswith(a) for a in passage)] if passage else None, works=paper or None,
+                              max_papers=max_papers, max_chunks=max_chunks)
+    except PlanRefused as e:
+        _refused({"ok": False, "error": {"code": e.code, **e.detail}})
+        return
+    except (ValueError, KeyError, TypeError):
+        _refused({"ok": False, "error": {"code": "not_a_plan"}})
+        return
+    if not execute:
+        if _out(chosen):
+            return
+        _show_plan(chosen)
+        typer.echo(_("cli.plan_left", n=sum(len(x["passages"]) for x in left)) if left else "")
+        return
+    model = get_settings().anthropic_model
+    if not _state["json"]:
+        _show_plan(chosen)
+        typer.echo(_("cli.plan_sending", model=model, calls=max_calls))
+    r = _client().reread(p, [x["chunk_key"] for w in chosen["papers"] for x in w["passages"]], model, max_papers, max_chunks, max_calls, again, resend)
+    _refused(r)
+    if _out(r):
+        return
+    for a in r["already"]:
+        typer.echo(_("cli.plan_already", title=a["title"]))
+    for j in r["jobs"]:
+        if j["status"] == "failed":
+            typer.secho((j.get("error") or "failed").splitlines()[0], fg="red", err=True)
+            raise typer.Exit(1)
+        res = j["result"]
+        for w in j.get("rounds", []):
+            for f in w["findings"]:
+                typer.echo(f"  [{f['verdict']}] {_clip(f['text'], 140)}\n        “{_clip(f['quote'], 140)}” — {_clip(w['title'], 50)}")
+        for w in res["unprocessed"]:
+            typer.secho(_("cli.plan_unprocessed", title=w["title"], code=w["code"]), fg="yellow")
+        n = sum(w["counts"].get("to_review", 0) for w in res["papers"])
+        typer.echo(_("cli.plan_done", papers=len(res["papers"]), n=n, calls=res["calls"], tokens=sum(v for k, v in res["usage"].items() if k != "calls")))
+        if res["unprocessed"]:
+            raise typer.Exit(1)
 
 
 def _index_hint(c, scope: str) -> None:
@@ -512,8 +679,9 @@ def queue(kind: Optional[str] = None, limit: int = 20) -> None:
         typer.echo(_("cli.queue_empty"))
     for it in q["items"]:
         p = it["payload"]
-        desc = p.get("a_name") or p.get("name") or p.get("new_text") or ""
-        other = p.get("b_name") or p.get("topic_name") or p.get("claim_text") or ""
+        desc = p.get("a_name") or p.get("name") or p.get("new_text") or p.get("src_name") or p.get("statement") or (p.get("finding") or {}).get("text") \
+            or p.get("concept_name") or ", ".join(m["name"] for m in p.get("members") or [])
+        other = p.get("b_name") or p.get("topic_name") or p.get("claim_text") or p.get("dst_name") or p.get("work_name") or p.get("type") or p.get("axis") or ""
         typer.echo(f"#{it['id']:<5} {it['kind']:<15} {it['score']:.2f}  {desc[:50]}  ⇄  {other[:50]}"
                    f"   [{' / '.join(it['actions'])}]")
         v = p.get("agent") or {}

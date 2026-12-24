@@ -95,7 +95,8 @@ def stage_of(kw) -> str:
     last = kw["messages"][-1]["content"]
     last = last if isinstance(last, str) else last[-1]["text"]
     for mark, stage in (("Identify this paper", "identify"), ("书签", "open"), ("bookmark", "open"), ("NOTES\n", "reconcile"),
-                        ("does not account for the notes", "reconcile"), ("EXPORT INSTRUCTIONS", "export"), ("not accepted yet", "export")):
+                        ("does not account for the notes", "reconcile"), ("EXPORT INSTRUCTIONS", "export"), ("not accepted yet", "export"),
+                        ('"passages": [', "reread"), ("does not account for the passages", "reread")):
         if mark in last:
             return stage
     return "review"

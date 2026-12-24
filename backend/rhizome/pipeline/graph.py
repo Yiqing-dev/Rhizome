@@ -13,6 +13,7 @@ import numpy as np
 from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.orm import Session
 
+from . import relation_rules
 from ..db.models import (
     KV,
     AccessLog,
@@ -61,6 +62,8 @@ def entity_text(e: Entity) -> str:
         parts += [a["context"]] if a.get("context") else []
     elif e.type == "topic":
         parts += [a.get("definition") or ""] + list(a.get("examples", []))
+    elif e.type == "concept":
+        parts += [a.get("definition") or "", *a.get("include", []), *a.get("examples", [])]
     return "\n".join(p for p in parts if p)
 
 
@@ -419,8 +422,10 @@ def prune_vector_cache(s: Session, keep_texts: Iterable[str] | None = None) -> i
     n = s.execute(delete(VectorCache).where(VectorCache.model.notin_([model, *pair_models]))).rowcount or 0
     if keep_texts is None:
         keep_texts = (entity_text(e) for e in s.execute(select(Entity)).scalars())
+    from ..services import concepts
+
     used = s.info.get(CACHE_USED)
-    keep = {sha256(t) for t in keep_texts} | (used or set())
+    keep = {sha256(t) for t in keep_texts} | (used or set()) | {sha256(t) for t in concepts.cached_texts(s)}
     for m, wanted in [(model, keep), *((p, used) for p in pair_models if used is not None)]:
         stale = [h for h in s.execute(select(VectorCache.text_sha).where(VectorCache.model == m)).scalars()
                  if h not in wanted]
@@ -539,7 +544,7 @@ class Graph:
         e = self.s.execute(select(Entity).where(Entity.external_id == ref).order_by(Entity.id)).scalars().first()
         if e is not None:
             return e
-        for etype in ("work", "dataset", "method", "topic", "idea", "claim", "observation", "organism", "modality"):
+        for etype in ("work", "dataset", "method", "topic", "idea", "claim", "observation", "organism", "modality", "concept"):
             e = self.by_alias(etype, ref)
             if e is not None:
                 return e
@@ -756,8 +761,13 @@ class Graph:
             if new_src is None or new_dst is None or new_src.id == new_dst.id:
                 self.s.delete(ed)
                 continue
+            if ed.type in relation_rules.SYMMETRIC_RELATIONS and new_dst.key < new_src.key:  # stored one way only (relation_rules)
+                new_src, new_dst = new_dst, new_src
+                ed.attrs = {**(ed.attrs or {}), "bases": [relation_rules.flip(b) for b in (ed.attrs or {}).get("bases") or []]}
             existing = self.edge(new_src, new_dst, ed.type)
             if existing is not None:
+                for b in (ed.attrs or {}).get("bases") or []:
+                    relation_rules.add_basis(existing, b)
                 if ed.extraction_id is not None and ed.extraction_id != existing.extraction_id:
                     # keep the merged-away edge's provenance as a record of the surviving edge
                     records = list((existing.attrs or {}).get("evidence_records", []))

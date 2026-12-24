@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Weekly synthesis: asset pairs that are semantically close, have no path within 2 hops and
 sit in different communities - cross-field links you have not made yet. Explanations are written
-by Claude through MCP, not generated locally."""
+by Claude through MCP, not generated locally. Typed relations between statements of two papers are
+services/relations.py; the digest shows both."""
 
 from __future__ import annotations
 
@@ -13,9 +14,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
-from ..db.models import ASSET_TYPES, KV, Edge, Entity, ReviewItem, utcnow
+from ..db.models import ASSET_TYPES, HUB_TYPES, KV, DiscoveryState, Edge, Entity, ReviewItem, utcnow
 from ..ml import get_embedder
 from ..pipeline.graph import VECTORS, Graph
+from . import discovery_state as state
+from . import relations
+from .discovery_state import best_first
 from .search import summarize
 
 ASSETS = ASSET_TYPES
@@ -28,8 +32,8 @@ def _two_hop(s: Session, entity_id: int) -> set[int]:
         rows = s.execute(select(Edge.src, Edge.dst).where(
             ((Edge.src.in_(frontier)) | (Edge.dst.in_(frontier))), Edge.status != "rejected")).all()
         nxt = {n for r in rows for n in r} - seen
-        # do not walk through hubs (organism/modality): everything is 2 hops via "human"
-        hubs = set(s.execute(select(Entity.id).where(Entity.id.in_(nxt), Entity.type.in_(("organism", "modality"))))
+        # do not walk through hubs (organism, modality, concept): everything is 2 hops via "human"
+        hubs = set(s.execute(select(Entity.id).where(Entity.id.in_(nxt), Entity.type.in_(HUB_TYPES)))
                    .scalars())
         seen |= nxt
         frontier = nxt - hubs
@@ -78,68 +82,90 @@ def reset_threshold(s: Session) -> float:
     return current_threshold(s)
 
 
-MAX_SOURCES = 2000
+TASK = "synthesis"
 PER_SOURCE = 2
 CHUNK = 256
 
 
 def generate_candidates(s: Session, days: int = 7, max_items: int = 20, since: datetime | None = None) -> int:
-    """Pairs (recent asset, any asset) above the similarity bar, in different communities and not
-    within two hops, best first and at most PER_SOURCE per source. ``since`` is the watermark of the
-    last run (assets added between runs are never skipped); ``days`` is the fallback window. One
-    matrix multiply per chunk of sources instead of one knn per asset, and the graph checks run
-    only for the pairs that are good enough; the queue is written afterwards, in one short step."""
-    since = since or (utcnow() - timedelta(days=days))
+    """Pairs (new asset, any asset) above the similarity bar, in different communities and not within two
+    hops, at most PER_SOURCE per new asset. Every new asset is looked at, however many there are
+    (services/discovery_state.py): for each one the nearest are gone through until enough qualify. The best
+    ``max_items`` become questions now; the others are kept with their asset for the next weeks.
+    Those of the last ``days`` are looked at once more: communities and the bar move while they are new.
+    ``since``: only assets added after it."""
+    state.collect(s, TASK)
+    if since is None:
+        state.again(s, TASK, utcnow() - timedelta(days=days))
+    s.commit()
+    known = {e.id: e for e in s.execute(select(Entity).where(Entity.type.in_(ASSETS), Entity.status != "rejected")).scalars()}
+    by_key = {e.key: e for e in known.values()}
+    young = None if since is None else {e.key for e in known.values() if e.created_at and e.created_at >= since}
+    _scan(s, known, by_key, young)
+    return _push(s, by_key, young, max_items)
+
+
+def _dedupe(e: Entity, other: Entity) -> str:
+    a, b = sorted([e.key, other.key])
+    return f"synthesis:{a}|{b}"
+
+
+def _scan(s: Session, known: dict[int, Entity], by_key: dict[str, Entity], young: set[str] | None) -> None:
     th = current_threshold(s)
     comm = (s.get(KV, "communities") or KV(v={})).v or {}
-    g = Graph(s)
-    model = get_embedder().name
-    ids, types, mat = VECTORS.get(s, model)
-    if len(ids) == 0:
-        return 0
-    recent = s.execute(select(Entity.id).where(Entity.type.in_(ASSETS), Entity.created_at >= since)
-                       .order_by(Entity.created_at.desc(), Entity.id.desc()).limit(MAX_SOURCES)).scalars().all()
+    ids, types, mat = VECTORS.get(s, get_embedder().name)
     pos = {int(i): k for k, i in enumerate(ids)}
-    src_rows = [pos[i] for i in recent if i in pos]
-    asset_mask = np.isin(types, list(ASSETS))
-    pairs: list[tuple[float, int, int]] = []  # (sim, source id, other id)
-    for start in range(0, len(src_rows), CHUNK):
-        rows = src_rows[start:start + CHUNK]
-        sims = mat[rows] @ mat.T
-        sims[:, ~asset_mask] = -np.inf
-        for r, row in enumerate(rows):
-            sims[r, row] = -np.inf
-            hit = np.nonzero(sims[r] >= th)[0]
-            if len(hit) > 10:
-                hit = hit[np.argpartition(-sims[r, hit], 9)[:10]]
-            pairs += [(float(sims[r, j]), int(ids[row]), int(ids[j])) for j in hit]
-    pairs.sort(key=lambda x: (-x[0], x[1], x[2]))
-    made = 0
-    per_source: dict[int, int] = {}
-    two_hop: dict[int, set[int]] = {}
-    seen_pairs: set[frozenset[int]] = set()
-    for sim, sid, oid in pairs:
-        if per_source.get(sid, 0) >= PER_SOURCE or frozenset((sid, oid)) in seen_pairs:
-            continue
-        e, other = g.by_id(sid), g.by_id(oid)
-        if e is None or other is None or e.status == "rejected" or other.status == "rejected":
-            continue
-        if comm and comm.get(e.key) is not None and comm.get(e.key) == comm.get(other.key):
-            continue
-        if sid not in two_hop:
-            two_hop[sid] = _two_hop(s, sid)
-        if oid in two_hop[sid]:
-            continue
-        seen_pairs.add(frozenset((sid, oid)))
-        a, b = sorted([e.key, other.key])
-        if g.queue("synthesis", {"a": e.key, "b": other.key, "a_name": e.canonical_name[:300],
-                                 "b_name": other.canonical_name[:300], "a_type": e.type, "b_type": other.type,
-                                 "score": round(sim, 4)},
-                   dedupe=f"synthesis:{a}|{b}", score=sim):
-            made += 1
-            per_source[sid] = per_source.get(sid, 0) + 1
+    usable = np.array([int(i) in known for i in ids], dtype=bool)
+    asked = set(s.execute(select(ReviewItem.dedupe_key).where(ReviewItem.kind == "synthesis")).scalars())
+    tried: set[int] = set()
+    while rows := state.take(s, TASK, CHUNK, tried):
+        tried |= {r.id for r in rows}
+        rows = [r for r in rows if young is None or r.source_key in young]
+        here = [(r, e, pos[e.id]) for r in rows if (e := by_key.get(r.source_key)) is not None and e.id in pos]
+        sims = mat[[at for _r, _e, at in here]] @ mat.T if here else np.zeros((0, len(ids)))
+        sims[:, ~usable] = -np.inf
+        for n, (r, e, at) in enumerate(here):
+            sims[n, at] = -np.inf
+            found: list[dict[str, Any]] = []
+            near: set[int] | None = None
+            for j in best_first(sims[n], th):
+                other = known[int(ids[j])]
+                if _dedupe(e, other) in asked:
+                    continue
+                if comm and comm.get(e.key) is not None and comm.get(e.key) == comm.get(other.key):
+                    continue
+                near = _two_hop(s, e.id) if near is None else near
+                if other.id in near:
+                    continue
+                found.append({"other": other.key, "score": round(float(sims[n, j]), 4)})
+                if len(found) >= PER_SOURCE:
+                    break
+            r.status, r.result_ref = ("held", {"held": found}) if found else ("done", None)
+        for r in rows:
+            if r.source_key not in {e.key for _r, e, _at in here}:
+                state.fail(s, r, "no vector")
+        s.commit()
+
+
+def _push(s: Session, by_key: dict[str, Entity], young: set[str] | None, max_items: int) -> int:
+    rows = [r for r in s.execute(select(DiscoveryState).where(DiscoveryState.task == TASK, DiscoveryState.status == "held")
+                                 .order_by(DiscoveryState.id)).scalars() if young is None or r.source_key in young]
+    finds = sorted(((f, r) for r in rows for f in r.result_ref["held"]), key=lambda x: (-x[0]["score"], x[1].id, x[0]["other"]))
+    g, made, used = Graph(s), 0, set()
+    for f, r in finds:
         if made >= max_items:
             break
+        used.add(id(f))
+        e, other = by_key.get(r.source_key), by_key.get(g.resolve_key(f["other"]))
+        if e is None or other is None or e.id == other.id:
+            continue
+        if g.queue("synthesis", {"a": e.key, "b": other.key, "a_name": e.canonical_name[:300], "b_name": other.canonical_name[:300],
+                                 "a_type": e.type, "b_type": other.type, "score": f["score"]}, dedupe=_dedupe(e, other), score=f["score"]):
+            made += 1
+    for r in rows:
+        left = [f for f in r.result_ref["held"] if id(f) not in used]
+        r.status, r.result_ref = ("held", {"held": left}) if left else ("done", None)
+    s.flush()
     return made
 
 
@@ -181,7 +207,7 @@ def weekly_digest(s: Session, days: int = 7) -> dict[str, Any]:
         if w and c:
             contested.append({"work": summarize(w), "claim": summarize(c), "evidence": ed.evidence})
     last = s.get(KV, "last_synthesis")
-    return {"since": since.isoformat(), "ack_at": ack.isoformat() if ack else None, "threshold": current_threshold(s),
+    return {"relations": relations.summary(s, since), "since": since.isoformat(), "ack_at": ack.isoformat() if ack else None, "threshold": current_threshold(s),
             "threshold_default": get_settings().thresholds.synthesis_sim,
             "last_synthesis": (last.v or {}).get("at") if last else None, "pairs": pairs_out,
             "contradictions": contested,

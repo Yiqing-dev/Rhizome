@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, type OrganiseRun, type TopicItem, type TopicScope } from "../api";
 import { Disagreements } from "../components/Evidence";
+import { RereadPlan } from "../components/RereadPlan";
 import { MethodDataset, Timeline } from "../components/TopicFigures";
 import { EntityLink, Loading, TypeBadge } from "../components/common";
 import { useJob, useLoad } from "../hooks";
@@ -123,6 +124,7 @@ export default function TopicPage({ id, query }: { id: number; query?: URLSearch
           )}
           {o && <div className={`topic-figures ${o.matrix.datasets.length > 6 ? "wide" : ""}`}><Timeline o={o} onYear={(y) => show({ year: y })} /><MethodDataset id={id} o={o} /></div>}
           {o && <Disagreements items={o.disagreements} />}
+          <RereadPlan key={p.topic.key} topic={p.topic} />
           <div className="row wrap topic-roles" role="group" aria-label={t("topic.role")}>
             <span className="muted small">{t("topic.role")}</span>
             {["", ...ROLES].map((r) => (

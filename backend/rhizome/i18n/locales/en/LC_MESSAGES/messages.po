@@ -13,6 +13,12 @@ msgstr "argues against it"
 msgid "cli.attached"
 msgstr "  with it: {file} ({doc})"
 
+msgid "cli.discover_concepts"
+msgstr "Looked at {scanned} assets: {groups} possible concepts and {members} possible members are in the review queue."
+
+msgid "cli.discover_relations"
+msgstr "Looked at {scanned} sources: {queued} questions added to the review queue, {held} more sources have finds that come up later, {left} still to look at."
+
 msgid "cli.index_partial"
 msgstr "The index is not complete yet, so something may be missing: the app finishes it in the background, or run rhz reindex."
 
@@ -28,11 +34,62 @@ msgstr "This snapshot has no reports or full texts: they stay on the computer th
 msgid "cli.only_rxf"
 msgstr "The library only has exports so far: no report, PDF or supplement is attached (rhz attach)."
 
+msgid "cli.plan_already"
+msgstr "Read before with the same question: {title}. Use --again ID for another round."
+
+msgid "cli.plan_done"
+msgstr "{papers} papers read, {n} findings to review, {calls} requests, {tokens} tokens."
+
+msgid "cli.plan_first"
+msgstr "make a plan first (rhz rediscover QUESTION --out plan.json) and look at it"
+
+msgid "cli.plan_has"
+msgstr "the library has something like it"
+
+msgid "cli.plan_known"
+msgstr "Known already:"
+
+msgid "cli.plan_left"
+msgstr "{n} more passages of the plan are left out by the limits or the choice."
+
+msgid "cli.plan_or_topic"
+msgstr "give either --plan or --topic"
+
+msgid "cli.plan_passages"
+msgstr "Passages of the papers that may say more:"
+
+msgid "cli.plan_reports"
+msgstr "Reports point at it (a pointer, no evidence):"
+
+msgid "cli.plan_sending"
+msgstr "Sending these passages to {model}, {calls} requests at most."
+
+msgid "cli.plan_total"
+msgstr "{papers} papers, {passages} passages, about {tokens} tokens in {requests} requests (more when an answer has to be corrected)"
+
+msgid "cli.plan_unprocessed"
+msgstr "Not finished: {title} ({code})"
+
+msgid "cli.plan_written"
+msgstr "Plan written to {path}. Nothing was sent."
+
 msgid "cli.reindex_done"
 msgstr "Index up to date: {papers} papers gone through, {files} files read, {vectors} vectors added."
 
 msgid "cli.reindex_queued"
 msgstr "Queued as job {id}."
+
+msgid "concept.merge_target"
+msgstr "Choose an existing concept of the same kind to put them with."
+
+msgid "concept.needs_name"
+msgstr "Give the concept a name (a few words)."
+
+msgid "concept.no_members"
+msgstr "Choose at least one asset that belongs to it."
+
+msgid "concept.not_offered"
+msgstr "Only assets shown in this question can be chosen."
 
 msgid "doc.bad_doc"
 msgstr "The short name may have letters, digits, - and _ (32 at most)."
@@ -87,6 +144,84 @@ msgstr "The file is too large."
 
 msgid "doc.unreadable"
 msgstr "The file is damaged or cannot be read."
+
+msgid "plan.bad_limit"
+msgstr "These limits are not possible."
+
+msgid "plan.bad_run_id"
+msgstr "The id of a new round has 4 to 64 letters, digits, dots, dashes or underscores."
+
+msgid "plan.model_changed"
+msgstr "The model in the settings is another one now. Confirm again."
+
+msgid "plan.no_paper"
+msgstr "There is no such paper."
+
+msgid "plan.no_question"
+msgstr "Give a question or a topic."
+
+msgid "plan.no_topic"
+msgstr "There is no such topic."
+
+msgid "plan.not_a_plan"
+msgstr "This is not a plan of this version."
+
+msgid "plan.not_in_plan"
+msgstr "This is not in the plan."
+
+msgid "plan.nothing_chosen"
+msgstr "Nothing is chosen."
+
+msgid "plan.over_limit"
+msgstr "More is chosen than the limits allow."
+
+msgid "plan.plan_altered"
+msgstr "The plan was changed after it was made. Choose papers and passages with options instead of editing the file."
+
+msgid "plan.plan_expired"
+msgstr "The library changed since this plan was made. Make it again."
+
+msgid "plan.reader_unavailable"
+msgstr "Reading with a model is not set up."
+
+msgid "plan.unknown_outcome"
+msgstr "Nobody knows whether an earlier request arrived. Sending it again may cost twice; use --resend to do so."
+
+msgid "relation.not_possible"
+msgstr "This relation cannot link these two."
+
+msgid "relation.rule_assumption"
+msgstr "Both statements name the same kind of assumption."
+
+msgid "relation.rule_broader"
+msgstr "Both make the same kind of statement; one may hold for more cases."
+
+msgid "relation.rule_explanation"
+msgstr "One statement describes something seen, the other may explain it."
+
+msgid "relation.rule_gap"
+msgstr "What one lacks, the other describes."
+
+msgid "relation.rule_named"
+msgstr "One names the other in its text."
+
+msgid "relation.rule_prerequisite"
+msgstr "One statement names what it needs, the other describes something like it."
+
+msgid "relation.rule_problem"
+msgstr "One statement leaves a point open, the other describes something that may settle it."
+
+msgid "relation.rule_same_principle"
+msgstr "Both rest on the same principle."
+
+msgid "relation.rule_same_task"
+msgstr "Both turn the same kind of input into the same kind of result."
+
+msgid "relation.rule_validation"
+msgstr "One statement still needs a test, the other describes data that may allow it."
+
+msgid "relation.rule_violation"
+msgstr "One statement gives a limit or an assumption, the other a feature that may go against it."
 
 msgid "review.no_place"
 msgstr "place not given"

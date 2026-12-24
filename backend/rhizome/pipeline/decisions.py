@@ -24,6 +24,11 @@ ops:
   derive_claim   {observation, text, evidence_type, boundary?}  a claim the user draws from an observation;
                                               its papers support it, at the place of the observation
   make_cards     {work, sha}                  add review cards to an export that brought none
+  create_concept {axis, name, definition?, include?, exclude?, examples?, counter_examples?, members?}
+  edit_concept   {key, definition?, ...}      another definition; what was confirmed stays
+  tag_concept    {concept, add?, reject?}     assets that belong to it, and those that do not
+  relate         {src, dst, type, basis}      a relation between two papers' findings (relation_rules.py)
+  reject_candidate {item}                     a suggestion turned down, so that it is not made again
 """
 
 from __future__ import annotations
@@ -34,8 +39,9 @@ from typing import Any
 
 from sqlalchemy import delete, select, update
 
-from ..db.models import EDGE_TYPES, ENTITY_TYPES, Edge, Entity, Extraction, HumanDecision, ReviewCard, ReviewItem, ReviewLog, utcnow
+from ..db.models import ASSET_TYPES, CONCEPT_AXES, EDGE_TYPES, ENTITY_TYPES, RELATION_TYPES, Edge, Entity, Extraction, HumanDecision, ReviewCard, ReviewItem, ReviewLog, utcnow
 from ..text import norm
+from . import relation_rules
 from .canonicalize import free_key, link_contradiction, resolve_free
 from .graph import Graph
 
@@ -43,7 +49,8 @@ log = logging.getLogger(__name__)
 
 OPS = ("merge", "distinct", "contradict", "split", "edge_status", "add_edge", "create_topic", "confirm_topic",
        "rename", "add_alias", "edit_text", "create_idea", "retract", "reject_entity", "set_questions",
-       "derive_claim", "make_cards")
+       "derive_claim", "make_cards", "create_concept", "edit_concept", "tag_concept", "reject_candidate",
+       "relate")
 NEEDS_REBUILD = ("retract",)  # ops whose effect on the graph only appears after a rebuild
 
 
@@ -118,6 +125,9 @@ def revoke(g: Graph, decision_id: int) -> bool:
         keys = [e.key for e in export_assets(g, _export(g, _need(g, d.payload["work"]), d.payload["sha"]))]
         g.s.execute(delete(ReviewCard).where(ReviewCard.entity_key.in_(keys), ReviewCard.origin.in_(GENERATED),
                                              ReviewCard.id.notin_(select(ReviewLog.card_id))))
+    if d.payload.get("item") and d.op in ANSWERS:  # the question is open again
+        g.s.execute(update(ReviewItem).where(ReviewItem.dedupe_key == d.payload["item"], ReviewItem.status == "resolved")
+                    .values(status="pending", resolved_at=None))
     if d.op in ("merge", "distinct", "contradict"):
         # the resolved queue item for this pair would block it from ever being suggested again
         a, b = sorted([d.payload.get("from") or d.payload.get("a"), d.payload.get("into") or d.payload.get("b")])
@@ -138,6 +148,8 @@ def _validate(op: str, p: dict[str, Any]) -> None:
         "add_alias": ("key", "alias"), "edit_text": ("key", "text"), "create_idea": ("text",),
         "retract": ("work",), "reject_entity": ("key",), "set_questions": ("work", "sha", "path", "questions"),
         "derive_claim": ("observation", "text", "evidence_type"), "make_cards": ("work", "sha"),
+        "create_concept": ("axis", "name"), "edit_concept": ("key",), "tag_concept": ("concept",), "reject_candidate": ("item",),
+        "relate": ("src", "dst", "type", "basis"),
     }[op]
     missing = [k for k in required if k not in p]
     if missing:
@@ -150,6 +162,10 @@ def _validate(op: str, p: dict[str, Any]) -> None:
             p[k] = p[k].strip()
     if op in ("edge_status", "add_edge") and p["type"] not in EDGE_TYPES:
         raise DecisionError(f"unknown edge type {p['type']}; one of: {', '.join(EDGE_TYPES)}")
+    if op == "relate" and (p["type"] not in RELATION_TYPES or not isinstance(p["basis"], dict)):
+        raise DecisionError(f"relate needs a basis and one of: {', '.join(RELATION_TYPES)}")
+    if op == "add_edge" and p["type"] == "has_concept":
+        raise DecisionError("use tag_concept to say that an asset belongs to a concept")
     if op == "set_questions":
         from pydantic import TypeAdapter, ValidationError
 
@@ -159,6 +175,14 @@ def _validate(op: str, p: dict[str, Any]) -> None:
             p["questions"] = TypeAdapter(Questions).validate_python(p["questions"])
         except ValidationError as e:
             raise DecisionError("questions: " + "; ".join(x["msg"] for x in e.errors())) from e
+    if op in ("create_concept", "edit_concept"):
+        if op == "create_concept" and p["axis"] not in CONCEPT_AXES:
+            raise DecisionError(f"axis must be {' | '.join(CONCEPT_AXES)}")
+        for k in CONCEPT_LISTS:
+            if k in p and not (isinstance(p[k], list) and all(isinstance(x, str) for x in p[k])):
+                raise DecisionError(f"{k} must be a list of sentences")
+    if op == "tag_concept" and not (p.get("add") or p.get("reject")):
+        raise DecisionError("tag_concept: name the assets to add or to reject")
     if op == "derive_claim" and p["evidence_type"] not in ("causal", "correlational", "speculative"):
         raise DecisionError("evidence_type must be causal | correlational | speculative")
     if op == "edge_status" and p["status"] not in ("confirmed", "rejected", "auto"):
@@ -223,7 +247,7 @@ def canonical_payload(g: Graph, op: str, p: dict[str, Any]) -> dict[str, Any]:
     """Keys typed by hand: an alias or a differently cased key resolves to the real key before the
     decision is stored (a payload with a mistyped key would be replayed forever)."""
     out = dict(p)
-    for k in ("key", "from", "into", "a", "b", "src", "dst", "work", "parent", "observation"):
+    for k in ("key", "from", "into", "a", "b", "src", "dst", "work", "parent", "observation", "concept"):
         v = out.get(k)
         if not isinstance(v, str) or g.by_key(v) is not None:
             continue
@@ -235,6 +259,34 @@ def canonical_payload(g: Graph, op: str, p: dict[str, Any]) -> dict[str, Any]:
             cand = g.by_alias("topic", v)
         if cand is not None:
             out[k] = cand.key
+    if op == "add_edge" and out["type"] in RELATION_TYPES and "basis" not in out:  # by hand: the same rules, and why
+        given = {k: v for k, v in (out.pop("attrs", None) or {}).items()}
+        out["basis"] = {"rationale": out.pop("evidence", None), "generated_by": "user", **given}
+    if op == "relate" or op == "add_edge" and out["type"] in RELATION_TYPES:
+        src, dst = _need(g, out["src"]), _need(g, out["dst"])
+        first, second = relation_rules.orient(out["type"], src, dst)
+        basis = out["basis"] if first is src else relation_rules.flip(out["basis"])
+        try:
+            out["basis"] = relation_rules.clean(out["type"], first, second, {"reviewed_by": "user", **basis})
+        except relation_rules.RelationError as e:
+            raise DecisionError(str(e)) from e
+        out["src"], out["dst"] = first.key, second.key
+    if op == "create_concept":
+        clash = _concept_named(g, out["axis"], out["name"])
+        if clash is not None:
+            raise DecisionError(f"there is a concept with this name: {clash.key}")
+        out["key"] = _concept_key(g, out["axis"], out["name"])  # kept for good: renaming it later does not change it
+    if op in ("tag_concept", "edit_concept"):
+        c = _need(g, out["concept" if op == "tag_concept" else "key"])
+        if c.type != "concept":
+            raise DecisionError(f"{c.key} is not a concept")
+        out["version"] = int((c.attrs or {}).get("version") or 1)  # which definition the user had before them
+        if op == "edit_concept":
+            if all(out[k] == ((c.attrs or {}).get(k) or type(out[k])()) for k in CONCEPT_FIELDS if k in out):
+                raise DecisionError("nothing to change")
+            out["version"] += 1
+    for k in ("members", "add", "reject") if op in ("create_concept", "tag_concept") else ():
+        out[k] = [_asset(g, x).key for x in out.get(k) or []]
     if op == "create_topic" and out.get("parent") and g.by_key(out["parent"]) is None \
             and g.by_alias("topic", out["parent"]) is None:
         raise DecisionError(f"parent topic {out['parent']} not found")
@@ -257,6 +309,8 @@ def _op_merge(g: Graph, p):
         raise DecisionError("cannot merge an entity into itself")
     if src.type != into.type:
         raise DecisionError(f"cannot merge {src.type} into {into.type}")
+    if src.type == "concept" and (src.attrs or {}).get("axis") != (into.attrs or {}).get("axis"):
+        raise DecisionError("these concepts are of different kinds")
     g.merge(src, into)
     return True
 
@@ -327,16 +381,37 @@ def _op_split(g: Graph, p):
 
 def _op_edge_status(g: Graph, p):
     src, dst = _need(g, p["src"]), _need(g, p["dst"])
+    if p["type"] in RELATION_TYPES:
+        src, dst = relation_rules.orient(p["type"], src, dst)
     ed = g.edge(src, dst, p["type"])
     if ed is None:
-        if p["status"] != "confirmed":
+        if p["status"] != "confirmed" or p["type"] in RELATION_TYPES:  # a relation needs something to rest on
             return False
         ed = g.upsert_edge(src, dst, p["type"], status="confirmed")
     ed.status = p["status"]
     return True
 
 
+def _op_relate(g: Graph, p):
+    """A relation between two papers' findings, with what the user agreed to. The same relation on other
+    evidence is one more base of the same edge."""
+    src, dst = relation_rules.orient(p["type"], *(_need(g, p[k]) for k in ("src", "dst")))
+    basis = p["basis"] if src.key == g.resolve_key(p["src"]) else relation_rules.flip(p["basis"])
+    if "rejected" in (src.status, dst.status):
+        raise DecisionError("one side is not in the library any more (not found)")
+    if not relation_rules.legal(p["type"], src, dst):  # after a merge both sides can be one thing
+        raise DecisionError("cannot link an entity to itself" if src.id == dst.id else f"{p['type']} does not fit {src.type} and {dst.type}")
+    ed = g.upsert_edge(src, dst, p["type"], attrs={"origin": "user"}, status="confirmed")
+    if ed is not None:
+        ed.status = "confirmed"
+        relation_rules.add_basis(ed, basis)
+        ed.evidence = ed.evidence or basis["rationale"]
+    return ed is not None
+
+
 def _op_add_edge(g: Graph, p):
+    if p["type"] in RELATION_TYPES:
+        return _op_relate(g, p)
     src, dst = _need(g, p["src"]), _need(g, p["dst"])
     ed = g.upsert_edge(src, dst, p["type"], attrs={**(p.get("attrs") or {}), "origin": "user"}, status="confirmed",
                        evidence=p.get("evidence"), extraction_id=p.get("extraction_id"),
@@ -454,6 +529,89 @@ def _op_derive_claim(g: Graph, p):
             g.upsert_edge(work, claim, "supports", evidence=ed.evidence, attrs=said)
     g.upsert_edge(claim, o, "relates_to", status="confirmed", attrs={"origin": "user"})
     return True
+
+
+# ---- concepts: what assets of different topics have in common (services/concepts.py) ----
+
+ANSWERS = ("create_concept", "tag_concept", "reject_candidate", "relate")  # with "item": the question they answered
+CONCEPT_LISTS = ("include", "exclude", "examples", "counter_examples")
+CONCEPT_FIELDS = ("definition", *CONCEPT_LISTS)
+
+
+def _asset(g: Graph, key: str) -> Entity:
+    e = _need(g, key)
+    if e.type not in ASSET_TYPES:
+        raise DecisionError(f"{key} is a {e.type}, not an asset")
+    return e
+
+
+def _concept_named(g: Graph, axis: str, name: str) -> Entity | None:
+    from ..db.models import EntityAlias
+
+    for e in g.s.execute(select(Entity).join(EntityAlias, EntityAlias.entity_id == Entity.id).where(
+            Entity.type == "concept", Entity.status != "rejected", EntityAlias.norm == norm(name))).scalars():
+        if (e.attrs or {}).get("axis") == axis:
+            return e
+    return None
+
+
+def _concept_key(g: Graph, axis: str, name: str) -> str:
+    base = f"concept:{axis}:" + free_key("concept", name).split(":", 1)[1]
+    used = set(g.s.execute(select(Entity.key).where(Entity.type == "concept")).scalars()) | {
+        d.payload.get("key") for d in g.s.execute(select(HumanDecision).where(HumanDecision.op == "create_concept")).scalars()}
+    return next(k for k in (base, *(f"{base}-{n}" for n in range(2, 10_000))) if k not in used)
+
+
+def _op_create_concept(g: Graph, p):
+    e = g.by_key(p["key"])
+    if e is None:
+        attrs = {"axis": p["axis"], **{k: p[k] for k in CONCEPT_FIELDS if p.get(k)}, "version": 1,
+                 "sources": p.get("sources") or [], "generated_by": p.get("generated_by") or "user",
+                 **{k: p[k] for k in ("model", "prompt_version") if p.get(k)}}
+        e = g.create("concept", p["key"], p["name"], attrs=attrs, aliases=tuple(p.get("aliases") or ()))
+    _tag(g, e, p.get("members") or [], "confirmed", 1)
+    return True
+
+
+def _op_edit_concept(g: Graph, p):
+    """Another definition: who was suggested under the old one is asked again, who was confirmed stays,
+    marked with the version it was confirmed under."""
+    e = _need(g, p["key"])
+    if e.type != "concept":
+        raise DecisionError(f"{p['key']} is not a concept")
+    e.attrs = {k: v for k, v in {**(e.attrs or {}), **{k: p[k] for k in CONCEPT_FIELDS if k in p}, "version": p["version"]}.items()
+               if v not in (None, [], "")}
+    g.reindex(e)
+    for it in g.s.execute(select(ReviewItem).where(ReviewItem.status == "pending", ReviewItem.kind == "concept",
+                                                   ReviewItem.payload["concept"].as_string() == e.key)).scalars():
+        if (it.payload.get("version") or 1) < p["version"]:
+            it.status, it.resolved_at = "obsolete", utcnow()
+    return True
+
+
+def _op_tag_concept(g: Graph, p):
+    e = _need(g, p["concept"])
+    done = sum(_tag(g, e, p.get(k) or [], status, p.get("version") or 1) for k, status in (("add", "confirmed"), ("reject", "rejected")))
+    if not done:
+        raise DecisionError("none of these assets is in the library now (not found)")
+    return True
+
+
+def _tag(g: Graph, concept: Entity, keys: list[str], status: str, version: int) -> int:
+    n = 0
+    for k in dict.fromkeys(keys):
+        asset = g.by_key(k)
+        if asset is None or asset.type not in ASSET_TYPES:
+            continue  # its paper is withdrawn at the moment
+        ed = g.upsert_edge(asset, concept, "has_concept", attrs={"origin": "user", "version": version})
+        if ed is not None:
+            ed.status = status
+            n += 1
+    return n
+
+
+def _op_reject_candidate(g: Graph, p):
+    return True  # remembered: the same suggestion is not made again, and can be taken back
 
 
 def _op_make_cards(g: Graph, p):

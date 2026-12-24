@@ -244,13 +244,15 @@ def rebuild(s: Session, backup: bool = True, force: bool = False, progress: Prog
     promoted = promote_topics(g)
     s.flush()
     from .. import jobs
-    from ..services import documents, review
+    from ..services import concepts, documents, relations, review
     from .materialize import reconcile_cards
 
     cards = reconcile_cards(g)
     evidence = rebuild_records(g)
     remove_inactive(g)
     review.follow_exports(s)
+    concepts.follow_library(s)
+    relations.follow_library(s)
     if documents.due(s):  # passages without a vector of the (new) model: words find them meanwhile
         jobs.enqueue(s, "index_documents", {})
     pruned = prune_vector_cache(s)

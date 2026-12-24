@@ -15,7 +15,7 @@ import logging
 import time
 from typing import Any
 
-from .prompts import CARD, TOPIC_RELATION
+from .prompts import CARD, CONCEPT, CONCEPT_AXIS, TOPIC_RELATION, concept_answer
 
 log = logging.getLogger(__name__)
 
@@ -52,7 +52,7 @@ class AnthropicBackend:
             self._client = anthropic.Anthropic(api_key=self._api_key, max_retries=0, timeout=60.0)
         return self._client
 
-    def _ask(self, system: str, user: str, schema: dict) -> dict | None:
+    def _ask(self, system: str, user: str, schema: dict, max_tokens: int = 512) -> dict | None:
         if self._disabled or time.monotonic() < self._paused_until:
             return None
         import anthropic
@@ -60,7 +60,7 @@ class AnthropicBackend:
         try:
             resp = self.client.beta.messages.create(
                 model=self.model,
-                max_tokens=512,
+                max_tokens=max_tokens,
                 system=system,
                 messages=[{"role": "user", "content": user}],
                 output_config={"effort": "low", "format": {"type": "json_schema", "schema": schema}},
@@ -106,6 +106,10 @@ class AnthropicBackend:
         system, schema = CARD
         r = self._ask(system, asset_text, schema)
         return (r["q"], r["a"]) if r else None
+
+    def propose_concept(self, axis, members):
+        system, schema = CONCEPT
+        return concept_answer(self._ask(system.format(axis=CONCEPT_AXIS[axis]), members, schema, max_tokens=4000))
 
 
 CHECK_PROMPT = "Reply with the single word OK."

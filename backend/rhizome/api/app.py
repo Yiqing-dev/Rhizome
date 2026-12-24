@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 from .. import __version__, jobs, rawstore
 from ..config import (Settings, get_settings, redact_url, set_settings, settings_problems, token_path, ui_language,
                       update_settings)
-from ..db.models import EDGE_TYPES, Entity, HumanDecision, Job
+from ..db.models import EDGE_TYPES, Entity, Job
 from ..db.session import session_scope
 from ..i18n import _
 from ..services import datasets as dataset_service
@@ -64,6 +64,7 @@ class InboxRetryBody(BaseModel):
 
 
 SearchScope = Literal["assets", "reports", "source", "all"]
+Axis = Literal["pattern", "problem", "principle"]
 
 
 class RecallBody(BaseModel):
@@ -96,9 +97,71 @@ class DecisionBody(BaseModel):
     payload: dict[str, Any]
 
 
+class AnswerData(BaseModel):
+    """What goes with an answer beyond one line. On a shared idea: which assets belong, and how the user
+    words the concept. On a relation: which one it is, what it rests on, and its reservations."""
+    model_config = {"extra": "forbid"}
+
+    type: str | None = None
+    reverse: bool | None = None
+    rationale: str | None = Field(None, max_length=4000)
+    conditions: str | None = Field(None, max_length=4000)
+    counterevidence: str | None = Field(None, max_length=4000)
+    status_of_evidence: Literal["shown", "potential", "tentative"] | None = None
+    dependency: Literal["hard", "usual"] | None = None
+
+    name: str | None = Field(None, max_length=200)
+    definition: str | None = Field(None, max_length=4000)
+    include: list[str] | None = Field(None, max_length=30)
+    exclude: list[str] | None = Field(None, max_length=30)
+
+    # on a finding of a re-reading: the user's own words for it, and what it is filed as
+    text: str | None = Field(None, max_length=4000)
+    as_: Literal["claim_of", "claim", "observation", "issue", "idea", "dataset", "method"] | None = Field(None, alias="as")
+    examples: list[str] | None = Field(None, max_length=30)
+    counter_examples: list[str] | None = Field(None, max_length=30)
+    members: list[str] | None = Field(None, max_length=200)
+    into: str | None = None
+
+
 class ResolveBody(BaseModel):
     action: str
     note: str | None = None
+    data: AnswerData | None = None
+
+
+class DiscoveryBody(BaseModel):
+    """Start a scan now. It runs on this computer; ``ask`` allows asking the chosen model, which for
+    Claude costs money and sends it the short texts shown in the question."""
+    kind: Literal["concepts", "relations"] = "concepts"
+    full: bool = False
+    ask: bool = False
+    items: list[int] | None = Field(None, max_length=100)
+
+
+class RediscoverBody(BaseModel):
+    """``topic``: key or name; alone, its definition is the question. ``within``: only its papers."""
+    model_config = {"extra": "forbid"}
+
+    query: str = Field("", max_length=2000)
+    topic: str | None = Field(None, max_length=300)
+    within: bool = False
+    works: list[str] | None = Field(None, min_length=1, max_length=50)
+    limit: int = Field(30, ge=1, le=60)
+
+
+class RereadBody(BaseModel):
+    """What the user confirmed: the passages of a plan, the model, and how much at most."""
+    model_config = {"extra": "forbid"}
+
+    plan: dict[str, Any]
+    chunks: list[str] = Field(min_length=1, max_length=60)
+    model: str = Field(min_length=1, max_length=100)
+    max_papers: int = Field(ge=1, le=20)
+    max_chunks: int = Field(ge=1, le=60)
+    max_calls: int = Field(ge=1, le=40)
+    again: str | None = Field(None, max_length=64)
+    resend: bool = False
 
 
 class GradeBody(BaseModel):
@@ -518,14 +581,63 @@ def create_app(settings: Settings | None = None, read_only: bool = False, start_
     def search(q: str = "", types: str | None = None, edge_type: str | None = None, organism: str | None = None,
                modality: str | None = None, year_min: int | None = None, year_max: int | None = None,
                tier: int | None = None, topic: int | None = None, no_topic: bool = False, scope: SearchScope = "assets",
+               concept: str | None = None, no_concept: Axis | None = None,
                logic_jump: bool | None = None, limit: int = Query(20, ge=1, le=100),
                offset: int = Query(0, ge=0), s: Session = Depends(db)) -> dict[str, Any]:
         from ..services.search import DEFAULT_TYPES, Filters, search_page
 
         f = Filters(types=tuple(types.split(",")) if types else DEFAULT_TYPES, edge_type=edge_type,
                     organism=organism, modality=modality, year_min=year_min, year_max=year_max, tier=tier,
-                    topic=topic, no_topic=no_topic, scope=scope, logic_jump=logic_jump)
+                    topic=topic, no_topic=no_topic, scope=scope, logic_jump=logic_jump, concept=concept, no_concept=no_concept)
         return search_page(s, q, f, limit=limit, offset=offset)
+
+    @app.get("/concepts", dependencies=A)
+    def concepts_ep(s: Session = Depends(db)) -> dict[str, Any]:
+        """The shared ideas, questions and principles found so far, and what belongs to none."""
+        from ..services.concepts import overview
+
+        return overview(s)
+
+    @app.post("/discovery", dependencies=W)
+    def discovery(body: DiscoveryBody, s: Session = Depends(db)) -> dict[str, Any]:
+        """Look for shared ideas or for relations, now. Local; a paid model only when ``ask`` says so: then
+        it names the groups, or judges the questions on relations (``items``, or the best ones waiting)."""
+        if body.kind == "relations" and body.ask:
+            return jobs.job_view(jobs.enqueue(s, "judge_relations", {"items": body.items} if body.items else {}))
+        payload = {k: v for k, v in (("full", body.full), ("ask", body.ask), ("items", body.items)) if v}
+        return jobs.job_view(jobs.enqueue(s, f"discover_{body.kind}", payload))
+
+    def _plan(s: Session, act: Callable[[], Any]) -> Any:
+        from ..services.rediscover import PlanRefused
+
+        try:
+            return act()
+        except PlanRefused as e:
+            s.rollback()
+            raise HTTPException(e.status, {"code": e.code, **e.detail})
+
+    @app.post("/rediscover", dependencies=A)
+    def rediscover_(body: RediscoverBody, s: Session = Depends(db)) -> dict[str, Any]:
+        """A question put to the library: what is known, which passages may say more, what reports point at.
+        A search on this computer only; the answer is a plan that can be read again with POST /reread."""
+        from ..services.rediscover import plan
+
+        return _plan(s, lambda: plan(s, body.query, topic=body.topic, within=body.within, works=body.works, limit=body.limit))
+
+    @app.post("/reread", dependencies=W)
+    def reread_(body: RereadBody, s: Session = Depends(db)) -> dict[str, Any]:
+        """Send the chosen passages of a plan to the chosen model, paper by paper. Every finding comes back as
+        a question in the review queue. 409 with ``plan_expired`` when anything in it changed."""
+        from ..inference.reread import start
+
+        return _plan(s, lambda: start(s, body.plan, chunks=body.chunks, max_papers=body.max_papers, max_chunks=body.max_chunks,
+                                      max_calls=body.max_calls, model=body.model, again=body.again, resend=body.resend))
+
+    @app.get("/reread", dependencies=A)
+    def reread_rounds(s: Session = Depends(db)) -> dict[str, Any]:
+        from ..inference.reread import recent
+
+        return {"jobs": recent(s)}
 
     @app.get("/chunks/{chunk_key}", dependencies=A)
     def chunk(chunk_key: str, around: int = Query(1, ge=0, le=3), s: Session = Depends(db)) -> dict[str, Any]:
@@ -775,11 +887,11 @@ def create_app(settings: Settings | None = None, read_only: bool = False, start_
 
     # ---- review queue & decisions ----
     @app.get("/review", dependencies=A)
-    def review(kind: str | None = None, limit: int = Query(50, le=200), offset: int = 0,
+    def review(kind: str | None = None, limit: int = Query(50, le=200), offset: int = 0, first: int | None = None,
                s: Session = Depends(db)) -> dict[str, Any]:
         from ..services.review import list_items
 
-        return list_items(s, kind, limit, offset)
+        return list_items(s, kind, limit, offset, first)
 
     @app.post("/review/dismiss", dependencies=W)
     def dismiss_items(body: DismissBody, s: Session = Depends(db)) -> dict[str, Any]:
@@ -799,7 +911,7 @@ def create_app(settings: Settings | None = None, read_only: bool = False, start_
         from ..services.review import resolve as do_resolve
 
         try:
-            return do_resolve(s, item_id, body.action, body.note)
+            return do_resolve(s, item_id, body.action, body.note, body.data.model_dump(exclude_none=True, by_alias=True) if body.data else None)
         except LookupError:
             raise HTTPException(404, _("api.not_found"))
         except ValueError as e:
@@ -809,23 +921,21 @@ def create_app(settings: Settings | None = None, read_only: bool = False, start_
     def decision(body: DecisionBody, s: Session = Depends(db)) -> dict[str, Any]:
         from ..pipeline import decisions
         from ..pipeline.graph import Graph
+        from ..services import concepts
 
         try:
             d = decisions.record(Graph(s), body.op, body.payload)
         except decisions.DecisionError as e:
             raise HTTPException(422, str(e))
+        concepts.follow_decision(s, d)
         job = jobs.enqueue(s, "rebuild", {}).id if body.op in decisions.NEEDS_REBUILD else None
         return {"id": d.id, "op": d.op, "rebuild_job": job}
 
     @app.get("/decisions", dependencies=A)
     def list_decisions(limit: int = Query(100, le=200), offset: int = 0, s: Session = Depends(db)) -> dict[str, Any]:
-        from sqlalchemy import func, select
+        from ..services.views import decision_list
 
-        rows = s.execute(select(HumanDecision).order_by(HumanDecision.id.desc()).offset(offset).limit(limit)).scalars()
-        total = s.execute(select(func.count()).select_from(HumanDecision)).scalar_one()
-        return {"decisions": [{"id": d.id, "op": d.op, "payload": d.payload, "created_at": d.created_at.isoformat(),
-                               "revoked_at": d.revoked_at.isoformat() if d.revoked_at else None} for d in rows],
-                "total": total, "offset": offset}
+        return decision_list(s, limit, offset)
 
     @app.delete("/decision/{decision_id}", dependencies=W)
     def revoke(decision_id: int, s: Session = Depends(db)) -> dict[str, Any]:

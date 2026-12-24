@@ -38,7 +38,13 @@ class Client(Protocol):
     def recall_code(self, source: str, limit: int | None = None) -> dict[str, Any]: ...
     def data(self, accession: str) -> dict[str, Any] | None: ...
     def queue(self, kind: str | None = None, limit: int = 20, offset: int = 0) -> dict[str, Any]: ...
-    def resolve(self, item_id: int, action: str, note: str | None = None) -> dict[str, Any]: ...
+    def resolve(self, item_id: int, action: str, note: str | None = None, data: dict[str, Any] | None = None) -> dict[str, Any]: ...
+    def concepts(self) -> dict[str, Any]: ...
+    def discover(self, kind: str = "concepts", full: bool = False, ask: bool = False, wait: bool = True) -> dict[str, Any]: ...
+    def rediscover(self, query: str = "", topic: str | None = None, within: bool = False, works: list[str] | None = None,
+                   limit: int = 30) -> dict[str, Any]: ...
+    def reread(self, plan: dict[str, Any], chunks: list[str], model: str, max_papers: int, max_chunks: int, max_calls: int,
+               again: str | None = None, resend: bool = False, wait: bool = True) -> dict[str, Any]: ...
     def decide(self, op: str, payload: dict[str, Any]) -> dict[str, Any]: ...
     def digest(self, days: int = 7) -> dict[str, Any]: ...
     def topic_assets(self, topic_id: int, role: str | None = None) -> dict[str, Any] | None: ...
@@ -148,8 +154,32 @@ class HttpClient:
     def queue(self, kind=None, limit=20, offset=0):
         return self._get("/review", kind=kind, limit=limit, offset=offset)
 
-    def resolve(self, item_id, action, note=None):
-        return self._post(f"/review/{item_id}", {"action": action, "note": note})
+    def resolve(self, item_id, action, note=None, data=None):
+        return self._post(f"/review/{item_id}", {"action": action, "note": note, **({"data": data} if data else {})})
+
+    def concepts(self):
+        return self._get("/concepts")
+
+    def discover(self, kind="concepts", full=False, ask=False, wait=True):
+        j = self._post("/discovery", {"kind": kind, "full": full, "ask": ask})
+        return self._follow(j) if wait and "id" in j else j
+
+    def _asked(self, path, body):
+        r = self._c.post(path, json=body, timeout=300.0)
+        if r.status_code in (404, 409, 422):
+            return {"ok": False, "error": r.json().get("detail")}
+        r.raise_for_status()
+        return r.json()
+
+    def rediscover(self, query="", topic=None, within=False, works=None, limit=30):
+        return self._asked("/rediscover", {"query": query, "topic": topic, "within": within, "works": works, "limit": limit})
+
+    def reread(self, plan, chunks, model, max_papers, max_chunks, max_calls, again=None, resend=False, wait=True):
+        out = self._asked("/reread", {"plan": plan, "chunks": chunks, "model": model, "max_papers": max_papers, "max_chunks": max_chunks,
+                                      "max_calls": max_calls, "again": again, "resend": resend})
+        if wait and out.get("jobs"):
+            out["jobs"] = [self._follow(j) for j in out["jobs"]]
+        return out
 
     def decide(self, op, payload):
         return self._post("/decision", {"op": op, "payload": payload})
@@ -399,13 +429,48 @@ class LocalClient:
         with self._s() as s:
             return apply_agent(s, min_confidence)
 
-    def resolve(self, item_id, action, note=None):
+    def concepts(self):
+        from .services.concepts import overview
+
+        with self._s() as s:
+            return overview(s)
+
+    def discover(self, kind="concepts", full=False, ask=False, wait=True):
+        if kind == "relations" and ask:
+            return self.run_job("judge_relations", {}, wait=wait)
+        return self.run_job(f"discover_{kind}", {k: v for k, v in (("full", full), ("ask", ask)) if v}, wait=wait)
+
+    def rediscover(self, query="", topic=None, within=False, works=None, limit=30):
+        from .services.rediscover import PlanRefused, plan
+
+        try:
+            with self._s() as s:
+                return plan(s, query, topic=topic, within=within, works=works, limit=limit)
+        except PlanRefused as e:
+            return {"ok": False, "error": {"code": e.code, **e.detail}}
+
+    def reread(self, plan, chunks, model, max_papers, max_chunks, max_calls, again=None, resend=False, wait=True):
+        self._rw()
+        from .inference.reread import start
+        from .services.rediscover import PlanRefused
+
+        try:
+            with self._s() as s:
+                out = start(s, plan, chunks=chunks, model=model, max_papers=max_papers, max_chunks=max_chunks, max_calls=max_calls, again=again,
+                            resend=resend)
+        except PlanRefused as e:
+            return {"ok": False, "error": {"code": e.code, **e.detail}}
+        if wait:
+            out["jobs"] = [self._run(j["id"]) for j in out["jobs"]]
+        return out
+
+    def resolve(self, item_id, action, note=None, data=None):
         self._rw()
         from .services.review import resolve
 
         try:
             with self._s() as s:
-                return resolve(s, item_id, action, note)
+                return resolve(s, item_id, action, note, data)
         except LookupError:  # the API's 404 / 422 shapes, so MCP tools behave the same either way
             from .i18n import _
 
@@ -417,10 +482,12 @@ class LocalClient:
         self._rw()
         from .pipeline import decisions
         from .pipeline.graph import Graph
+        from .services import concepts
 
         try:
             with self._s() as s:
                 d = decisions.record(Graph(s), op, payload)
+                concepts.follow_decision(s, d)
                 job = None
                 if op in decisions.NEEDS_REBUILD:
                     from . import jobs
@@ -436,14 +503,10 @@ class LocalClient:
         return out
 
     def decisions(self, limit=50, offset=0):
-        from sqlalchemy import select
-
-        from .db.models import HumanDecision
+        from .services.views import decision_list
 
         with self._s() as s:
-            rows = s.execute(select(HumanDecision).order_by(HumanDecision.id.desc()).offset(offset).limit(limit)).scalars()
-            return {"decisions": [{"id": d.id, "op": d.op, "payload": d.payload, "created_at": d.created_at.isoformat(),
-                                   "revoked_at": d.revoked_at.isoformat() if d.revoked_at else None} for d in rows]}
+            return decision_list(s, limit, offset)
 
     def revoke(self, decision_id):
         self._rw()
@@ -518,10 +581,15 @@ class LocalClient:
     def run_job(self, kind, payload=None, wait=True):
         self._rw()
         from . import jobs
-        from .db.models import Job
 
         with self._s() as s:
             jid = jobs.enqueue(s, kind, payload).id
+        return self._run(jid, wait)
+
+    def _run(self, jid, wait=True):
+        from . import jobs
+        from .db.models import Job
+
         while wait:
             j = jobs.run_job(jid)
             after = (j.result or {}).get("next_job") if j is not None else None

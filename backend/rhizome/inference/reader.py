@@ -88,6 +88,15 @@ def availability() -> dict[str, Any]:
     return {"enabled": True, "reason": None, "model": st.anthropic_model}
 
 
+def own_client() -> Any:
+    """No retries inside the SDK: every attempt counts against the limit and is recorded."""
+    import anthropic
+
+    from ..secrets import get_secret
+
+    return anthropic.Anthropic(api_key=get_secret("anthropic_api_key"), max_retries=0, timeout=600.0)
+
+
 def slug_of(filename: str) -> str:
     stem = re.sub(r"\.pdf$", "", filename, flags=re.I)
     stem = re.sub(r"[^A-Za-z0-9._-]+", "-", stem).strip("-._") or "paper"
@@ -191,8 +200,6 @@ def read_run(s: Session, run: ReadingRun, *, client: Any = None, progress: Calla
     """Start a run, or go on with it: finished stages are taken from raw/, only the rest is sent. A file
     up to INLINE_PDF_BYTES travels inline; bigger ones are uploaded once with the Files API, referenced
     by id, and deleted when the read ends however it ends."""
-    from ..secrets import get_secret
-
     if run.result and run.status not in ("queued", "running"):  # it ended before the job could say so
         if run.status == "failed":
             raise ReaderError(str(run.error_code), str(run.error_code))
@@ -206,10 +213,7 @@ def read_run(s: Session, run: ReadingRun, *, client: Any = None, progress: Calla
         avail = availability()
         if not avail["enabled"]:
             raise ReaderUnavailable(avail["reason"])
-        import anthropic
-
-        # no retries inside the SDK: every attempt counts against the limit and is recorded
-        client = anthropic.Anthropic(api_key=get_secret("anthropic_api_key"), max_retries=0, timeout=600.0)
+        client = own_client()
     s.commit()
     reading = _Reading(s, run, files, client, progress or (lambda _s: None), cancelled or (lambda: False))
     try:
@@ -243,8 +247,75 @@ class Answer:
     content: Any  # as the conversation goes on with it
 
 
+class Requests:
+    """The requests of one run: counted, kept, never sent twice (also those of inference/reread.py)."""
+
+    s: Session
+    run: ReadingRun
+    client: Any
+    cancelled: Callable[[], bool]
+    model: str
+    shas: list[Any]  # what the run reads, by hash: part of every request's identity
+
+    def _size(self) -> float:
+        """Tokens that go along with every request beyond its words."""
+        return 0.0
+
+    def ask(self, stage: str, messages: Callable[[], list[dict[str, Any]]], *, inputs: dict[str, Any], effort: str, max_tokens: int,
+            system: Any, schema: dict[str, Any] | None = None, stream: bool = True) -> Answer:
+        """One stage: its stored answer when these inputs were answered before, else one request."""
+        from ..pipeline.chunking import tokens
+
+        digest = runs.input_hash(stage=stage, model=self.model, files=self.shas, **inputs)
+        known = runs.done(self.s, self.run, stage, digest)
+        if known is not None:
+            return Answer(known, [{"type": "text", "text": known}])
+        msgs = messages()
+        size = tokens(_words(system, msgs)) + self._size()
+        config: dict[str, Any] = {"effort": effort, **({"format": {"type": "json_schema", "schema": schema}} if schema else {})}
+        tries = 0
+        while True:
+            if self.cancelled():
+                raise ReadingStopped("cancelled")
+            self._afford(size + max_tokens)
+            st = runs.begin(self.s, self.run, stage, digest)
+            try:
+                resp = _send(self.client, stream, model=self.model, max_tokens=max_tokens, system=system, messages=msgs, output_config=config)
+            except _Failure as e:
+                runs.end(self.s, self.run, st, status="unknown_outcome" if e.code == "unknown_outcome" else "failed", code=e.code,
+                         request_id=e.request_id)
+                if e.again and tries < RETRIES:
+                    tries += 1
+                    time.sleep(min(MAX_WAIT, e.wait or 5.0 * tries))
+                    continue
+                raise ReadingStopped(e.code, str(e)) from e
+            except BaseException:
+                runs.end(self.s, self.run, st, status="unknown_outcome", code="interrupted")
+                raise
+            text = _text(resp).strip()
+            cost, rid = _usage(resp), getattr(resp, "_request_id", None)
+            code = {"end_turn": None if text else "empty", "stop_sequence": None if text else "empty", "refusal": "refusal",
+                    "max_tokens": "truncated", "model_context_window_exceeded": "truncated"}.get(resp.stop_reason or "", "bad_answer")
+            if code:  # an answer cut short is not used even when it can be read
+                runs.end(self.s, self.run, st, status="failed", code=code, usage=cost, request_id=rid)
+                if code == "bad_answer" and tries < 1:
+                    tries += 1
+                    continue
+                raise ReadingStopped(code, code if code == "refusal" else f"{stage} {code}")
+            runs.end(self.s, self.run, st, text=text, usage=cost, request_id=rid)
+            return Answer(text, resp.content)
+
+    def _afford(self, size: float) -> None:
+        used, limit = runs.spent(self.s, self.run), self.run.budget
+        if used["calls"] + 1 > limit["max_calls"]:
+            raise ReadingStopped("budget_calls", f"{used['calls']} of {limit['max_calls']} requests used")
+        have = used["input"] + used["output"] + used["cache_read"] + used["cache_write"]
+        if have + size > limit["max_tokens"]:
+            raise ReadingStopped("budget_tokens", f"{have} of {limit['max_tokens']} tokens used, about {int(size)} more needed")
+
+
 @dataclass
-class _Reading:
+class _Reading(Requests):
     s: Session
     run: ReadingRun
     files: list[tuple[dict[str, Any], bytes]]
@@ -306,60 +377,6 @@ class _Reading:
             if not pages:
                 total += len(data) / 20  # not readable here: a rough guess from its size
         return total
-
-    # ---- requests ----
-
-    def ask(self, stage: str, messages: Callable[[], list[dict[str, Any]]], *, inputs: dict[str, Any], effort: str, max_tokens: int,
-            system: Any, schema: dict[str, Any] | None = None, stream: bool = True) -> Answer:
-        """One stage: its stored answer when these inputs were answered before, else one request."""
-        from ..pipeline.chunking import tokens
-
-        digest = runs.input_hash(stage=stage, model=self.model, files=self.shas, **inputs)
-        known = runs.done(self.s, self.run, stage, digest)
-        if known is not None:
-            return Answer(known, [{"type": "text", "text": known}])
-        msgs = messages()
-        size = tokens(_words(system, msgs)) + self._size()
-        config: dict[str, Any] = {"effort": effort, **({"format": {"type": "json_schema", "schema": schema}} if schema else {})}
-        tries = 0
-        while True:
-            if self.cancelled():
-                raise ReadingStopped("cancelled")
-            self._afford(size + max_tokens)
-            st = runs.begin(self.s, self.run, stage, digest)
-            try:
-                resp = _send(self.client, stream, model=self.model, max_tokens=max_tokens, system=system, messages=msgs, output_config=config)
-            except _Failure as e:
-                runs.end(self.s, self.run, st, status="unknown_outcome" if e.code == "unknown_outcome" else "failed", code=e.code,
-                         request_id=e.request_id)
-                if e.again and tries < RETRIES:
-                    tries += 1
-                    time.sleep(min(MAX_WAIT, e.wait or 5.0 * tries))
-                    continue
-                raise ReadingStopped(e.code, str(e)) from e
-            except BaseException:
-                runs.end(self.s, self.run, st, status="unknown_outcome", code="interrupted")
-                raise
-            text = _text(resp).strip()
-            cost, rid = _usage(resp), getattr(resp, "_request_id", None)
-            code = {"end_turn": None if text else "empty", "stop_sequence": None if text else "empty", "refusal": "refusal",
-                    "max_tokens": "truncated", "model_context_window_exceeded": "truncated"}.get(resp.stop_reason or "", "bad_answer")
-            if code:  # an answer cut short is not used even when it can be read
-                runs.end(self.s, self.run, st, status="failed", code=code, usage=cost, request_id=rid)
-                if code == "bad_answer" and tries < 1:
-                    tries += 1
-                    continue
-                raise ReadingStopped(code, code if code == "refusal" else f"{stage} {code}")
-            runs.end(self.s, self.run, st, text=text, usage=cost, request_id=rid)
-            return Answer(text, resp.content)
-
-    def _afford(self, size: float) -> None:
-        used, limit = runs.spent(self.s, self.run), self.run.budget
-        if used["calls"] + 1 > limit["max_calls"]:
-            raise ReadingStopped("budget_calls", f"{used['calls']} of {limit['max_calls']} requests used")
-        have = used["input"] + used["output"] + used["cache_read"] + used["cache_write"]
-        if have + size > limit["max_tokens"]:
-            raise ReadingStopped("budget_tokens", f"{have} of {limit['max_tokens']} tokens used, about {int(size)} more needed")
 
     # ---- what all modes share ----
 

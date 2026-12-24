@@ -88,7 +88,7 @@ export function PassageRow({ h }: { h: PassageHit }) {
 }
 
 /** The whole passage with what stands before and after it, and the way to the original. */
-function Context({ v, folded = 0 }: { v: Evidence; folded?: number }) {
+export function Context({ v, folded = 0 }: { v: Pick<Evidence, "chunk_key" | "terms">; folded?: number }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [data, setData] = useState<Excerpt | null>(null);

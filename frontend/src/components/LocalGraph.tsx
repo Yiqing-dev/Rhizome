@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { api, type GraphView } from "../api";
 import { useLoad } from "../hooks";
 import { ENTITY_TYPES } from "./colors";
+import { RELATIONS, UNDIRECTED } from "./DiscoveryReview";
 import { EntityLink, TypeBadge, entityHref } from "./common";
 import { GraphIcon } from "./icons";
 
@@ -91,8 +92,10 @@ export default function LocalGraph({ center, version }: { center: number; versio
   const centre = g?.nodes.find((n) => n.id === root);
   const back = root !== center;
 
+  // read from left to right; between two findings the way round matters: "→" from a to b, "←" the other way
+  const way = (e: Edge, a: number) => (!RELATIONS.includes(e.type) ? "" : UNDIRECTED.includes(e.type) ? " ↔" : e.src === a ? " →" : " ←");
   const between = (a: number, b: number) =>
-    [...new Set((view?.edges ?? []).filter((e) => (e.src === a && e.dst === b) || (e.src === b && e.dst === a)).map((e) => t(`edge.${e.type}`)))].join(" · ");
+    [...new Set((view?.edges ?? []).filter((e) => (e.src === a && e.dst === b) || (e.src === b && e.dst === a)).map((e) => t(`edge.${e.type}`) + way(e, a)))].join(" · ");
 
   let drawing = null;
   if (view && centre && width > 0) {
@@ -117,7 +120,7 @@ export default function LocalGraph({ center, version }: { center: number; versio
       const bend = l.col === r.col ? 34 : (x2 - x1) / 2;
       const d = l.col === r.col ? `M${x1},${l.y} C${x1 + bend},${l.y} ${x1 + bend},${r.y} ${x1},${r.y}`
         : `M${x1},${l.y} C${x1 + bend},${l.y} ${x2 - bend},${r.y} ${x2},${r.y}`;
-      return <path key={e.id} d={d} className={`${on ? "on" : lit ? "dim" : ""} ${e.type === "contradicts" ? "contra" : ""}`} />;
+      return <path key={e.id} d={d} className={`${on ? "on" : lit ? "dim" : ""} ${e.type === "contradicts" || e.type === "violates_assumption" ? "contra" : ""}`} />;
     });
     drawing = (
       <div className="lg-plot" style={{ height }} onPointerLeave={() => setHover(null)}>

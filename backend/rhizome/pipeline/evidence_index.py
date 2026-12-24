@@ -733,8 +733,9 @@ class _ChunkVectors:
                 np.array([(r.entity_key or "work:").split(":", 1)[0] for r in rows]), mat)
 
     def nearest(self, s: Session, model: str, qvec: np.ndarray, kinds: tuple[str, ...], types: tuple[str, ...] | None = None,
-                most: int = 2000) -> list[int]:
-        """Row ids by similarity, best first (ties by id), of these source kinds and entity types."""
+                most: int = 2000, only: list[int] | None = None) -> list[int]:
+        """Row ids by similarity, best first (ties by id), of these source kinds and entity types; ``only``: among
+        these rows."""
         ids, sims = [], []
         for group, members in GROUPS.items():
             if not set(members) & set(kinds):
@@ -747,6 +748,8 @@ class _ChunkVectors:
                     keep &= np.isin(bkind, list(kinds))
                 if types is not None:
                     keep &= np.isin(btype, list(types))
+                if only is not None:
+                    keep &= np.isin(bid, only)
                 if keep.any():
                     # rounded: the last digits depend on how many rows are multiplied at once, ties must not
                     sim = np.round(mat.astype(np.float32) @ qvec, 4)

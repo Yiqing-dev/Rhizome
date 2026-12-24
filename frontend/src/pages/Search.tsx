@@ -3,14 +3,17 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, errorText, isPassage, type IndexStatus, type SearchPage as Page, type SearchResult, type SearchScope } from "../api";
 import { EmptyState, HitRow, Loading } from "../components/common";
+import { AXES } from "../components/ConceptPanel";
+import { RereadPlan } from "../components/RereadPlan";
 import { PassageRow } from "../components/SourceExcerpt";
 import { SearchIcon } from "../components/icons";
+import { useLoad } from "../hooks";
 import { go } from "../router";
 
-const TYPES = ["work", "dataset", "method", "idea", "claim", "observation", "topic"];
+const TYPES = ["work", "dataset", "method", "idea", "claim", "observation", "topic", "concept"];
 const ROLES = ["", "proposes", "uses", "produces", "evaluates", "supports", "contradicts", "records"];
 const PAGE = 20;
-const ADVANCED = ["organism", "modality", "year_min", "year_max", "edge_type", "logic_jump", "no_topic"];
+const ADVANCED = ["organism", "modality", "year_min", "year_max", "edge_type", "logic_jump", "no_topic", "concept", "no_concept"];
 const SCOPES: SearchScope[] = ["assets", "reports", "source", "all"];
 const ROLES_IN: Record<SearchScope, string[]> = {
   assets: [], reports: ["report", "open_report"], source: ["main", "supplement"], all: ["report", "open_report", "main", "supplement"],
@@ -54,7 +57,10 @@ export default function SearchPage({ query }: { query: URLSearchParams }) {
   const q = (query.get("q") ?? "").trim();
   const params = Object.fromEntries(query.entries());
   const offset = Number(params.offset ?? 0) || 0;
-  const browsing = !q && !!params.types;  // tiles on the home page: list everything of a type
+  // without words: everything of a type, under a concept or outside of any (tiles, links from the overview)
+  const browsing = !q && !!(params.types || params.concept || params.no_concept);
+  const [adv, setAdv] = useState(ADVANCED.some((k) => !!form[k]));
+  const concepts = useLoad(() => (adv ? api.concepts() : Promise.resolve(null)), [adv]);
   const scope = (SCOPES as string[]).includes(params.scope) ? (params.scope as SearchScope) : "assets";
   const passagesOnly = scope === "reports" || scope === "source";  // what kind of asset does not apply to them
   const [items, setItems] = useState<SearchResult[]>([]);
@@ -111,7 +117,7 @@ export default function SearchPage({ query }: { query: URLSearchParams }) {
             </label>
           ))}
         </div>}
-        <details className="disclosure inline" open={ADVANCED.some((k) => !!form[k])}>
+        <details className="disclosure inline" open={adv} onToggle={(e) => setAdv(e.currentTarget.open)}>
           <summary>{t("search.more_filters")}</summary>
         <div className="row wrap">
           <input value={form.organism ?? ""} onChange={(e) => set("organism", e.target.value)} placeholder={t("search.organism")} />
@@ -128,6 +134,18 @@ export default function SearchPage({ query }: { query: URLSearchParams }) {
               <option value="false">{t("search.without_jump")}</option>
             </select>
           )}
+          {!passagesOnly && (<>
+            <select value={form.concept ?? ""} onChange={(e) => set("concept", e.target.value)} aria-label={t("type.concept")}>
+              <option value="">{t("search.any_concept")}</option>
+              {form.concept && !concepts.data && <option value={form.concept}>{form.concept}</option>}
+              {concepts.data && AXES.map((x) => concepts.data!.axes[x].concepts.length > 0 && (
+                <optgroup key={x} label={t(`concept.axis.${x}`)}>{concepts.data!.axes[x].concepts.map((c) => <option key={c.key} value={c.key}>{c.name}</option>)}</optgroup>))}
+            </select>
+            <select value={form.no_concept ?? ""} onChange={(e) => set("no_concept", e.target.value)} aria-label={t("search.no_concept")}>
+              <option value="">{t("search.concept_any")}</option>
+              {AXES.map((x) => <option key={x} value={x}>{t("search.without_concept", { axis: t(`concept.axis.${x}`) })}</option>)}
+            </select>
+          </>)}
           <label className={`chip ${form.no_topic ? "on" : ""}`}>
             <input type="checkbox" checked={!!form.no_topic} onChange={(e) => set("no_topic", e.target.checked ? "true" : "")} />{t("search.no_topic")}
           </label>
@@ -141,6 +159,7 @@ export default function SearchPage({ query }: { query: URLSearchParams }) {
         </div>
       )}
       {page?.index && q && <IndexNotes scope={scope} index={page.index} />}
+      {q && <RereadPlan query={q} />}
       {page && (n
         ? <ul className="hits">{items.map((h) => (isPassage(h) ? <PassageRow key={h.result_key} h={h} /> : <HitRow key={h.result_key ?? h.id} h={h} />))}</ul>
         : q || browsing ? <EmptyState title={t("common.no_results")} hint={t("search.empty_hint")} /> : null)}

@@ -30,6 +30,7 @@ STEPS: dict[str, tuple[str, ...]] = {
     "open": ("identify", "dedupe", "open", "export", "validate", "ingest"),
     "deep": ("identify", "dedupe", "review", "export", "validate", "ingest"),
     "dual": ("identify", "dedupe", "open", "review", "reconcile", "export", "validate", "ingest"),
+    "reread": ("reread",),  # chosen passages of a paper that is in the library (inference/reread.py)
 }
 CALLS = {"legacy": 3, "open": 3, "deep": 3, "dual": 5}  # requests when nothing has to be corrected
 FINISHED = ("done", "needs_review", "duplicate")
@@ -234,12 +235,17 @@ def view(s: Session, run: ReadingRun) -> dict[str, Any]:
                     "seconds": round((st.finished_at - st.started_at).total_seconds(), 1) if st.finished_at else None} for st in rows],
         "can_go_on": run.status in CAN_GO_ON and files_present(run),
         "single": [x for x in ("open", "review") if done(s, run, x) is not None] if run.mode == "dual" and run.status == "partial" else [],
+        **({"query": run.input_manifest["query"], "counts": (run.result or {}).get("counts") or {}} if run.mode == "reread" else {}),
         "extraction_id": run.output_extraction_id, "created_at": run.created_at.isoformat(), "updated_at": run.updated_at.isoformat(),
     }
 
 
 def details(s: Session, run: ReadingRun) -> dict[str, Any]:
     """The run with what each reading wrote and the comparison (the run's own page)."""
+    if run.mode == "reread":
+        from .reread import view as round_of
+
+        return round_of(s, run)
     texts = {"open": done(s, run, "open"), "review": done(s, run, "review")}
     ex = s.get(Extraction, run.output_extraction_id) if run.output_extraction_id else None
     return {**view(s, run), **_contents(s, texts, stored((run.result or {}).get("comparison_sha")), run.run_id, run.mode, run.work_key, ex)}

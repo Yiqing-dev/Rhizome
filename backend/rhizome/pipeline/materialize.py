@@ -164,6 +164,13 @@ def _materialize_doc(g: Graph, ex: Extraction, doc: Document) -> Materialized:
         return next((x for x in (g.by_alias(t, ref) for t in types) if x), None)
 
     def edge(src, dst, etype, **kw):
+        had = g.edge(src, dst, etype) if added else None
+        if had is not None and had.extraction_id not in (None, eid):  # what the paper's export says stays in front
+            more = {"extraction_id": eid, "evidence": kw.get("evidence"), "confidence": kw.get("confidence", 1.0),
+                    **{k: v for k, v in (kw.get("attrs") or {}).items() if k in g.EDGE_RECORD_KEYS}}
+            records = [r for r in (had.attrs or {}).get("evidence_records", []) if r.get("extraction_id") != eid]
+            had.attrs = {**(had.attrs or {}), "evidence_records": [*records, more]}
+            return had
         return g.upsert_edge(src, dst, etype, extraction_id=eid, **kw)
 
     for name in p.organisms:

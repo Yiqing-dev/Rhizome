@@ -87,6 +87,33 @@ export function useJobFrom(begin: () => Promise<JobView>, onDone?: () => void): 
   return { job, error, running: !!job && !error && (job.status === "queued" || job.status === "running" || !!job.result?.next_job), start };
 }
 
+/** Take an answer back: a decision is revoked, entries added to a paper are withdrawn. The library is
+ * then rebuilt without it; what is on screen refreshes once that is done. */
+export function useUndo(onDone: () => void): { undoing: boolean; undo: (a: { decision_id?: number | null; extraction_id?: number }, work?: string) => Promise<boolean> } {
+  const [undoing, setUndoing] = useState(false);
+  const done = useRef(onDone);
+  done.current = onDone;
+  const alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  const undo = useCallback(async (a: { decision_id?: number | null; extraction_id?: number }, work?: string) => {
+    setUndoing(true);
+    try {
+      const r = a.decision_id ? await api.revoke(a.decision_id) : await api.decide("retract", { work, extraction_ids: [a.extraction_id] });
+      const changed = !("changed" in r) || r.changed;
+      let j = r.rebuild_job ? await api.job(r.rebuild_job) : null;
+      while (j && alive.current && (j.status === "queued" || j.status === "running")) {
+        await new Promise((ok) => window.setTimeout(ok, 1000));
+        j = await api.job(j.id).catch(() => j);
+      }
+      if (alive.current) done.current();
+      return changed;
+    } finally {
+      if (alive.current) setUndoing(false);
+    }
+  }, []);
+  return { undoing, undo };
+}
+
 /** The model downloads and rebuilds under way, whoever started them (a page reload picks them up
  * again). `wanted` holds the models being fetched, `ended` the last of these jobs to finish while
  * watching; `onChange` runs after each. Call `follow` after starting one. */

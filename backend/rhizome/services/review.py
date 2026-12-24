@@ -8,7 +8,7 @@ from typing import Any
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from ..db.models import SOURCE_EDGE_TYPES, Edge, Entity, EntityAlias, Extraction, ReviewItem, Work, utcnow
+from ..db.models import SOURCE_EDGE_TYPES, DocumentLink, Edge, Entity, EntityAlias, Extraction, ReviewItem, Work, utcnow
 from ..i18n import _
 from ..pipeline import decisions
 from ..pipeline.graph import Graph
@@ -21,6 +21,9 @@ ACTIONS = {
     "synthesis": ("useful", "useless", "skip"),
     "suggestion": ("apply", "skip"),  # an edit proposed by the topic organiser: one decision
     "evidence_review": ("observation", "idea", "reject", "skip"),  # a point a reading could not settle
+    "concept": ("accept", "merge", "reject", "skip"),  # what several assets may have in common (services/concepts.py)
+    "relation": ("accept", "reject", "skip"),  # what findings of two papers may have to do with each other (services/relations.py)
+    "reread": ("accept", "reject", "skip"),  # what reading a passage again brought up (inference/reread.py)
 }
 IN_LIBRARY_ACTIONS = ("keep", "reject", "skip")  # the point is in the paper's export already
 # Two claims: a wrong merge mixes the evidence of two findings, so the first (default) choice keeps
@@ -33,15 +36,18 @@ def actions_for(it: ReviewItem) -> tuple[str, ...]:
         return CLAIM_ACTIONS
     if it.kind == "evidence_review" and (it.payload or {}).get("entities"):
         return IN_LIBRARY_ACTIONS
+    if it.kind == "concept" and (it.payload or {}).get("mode") == "members":
+        return tuple(a for a in ACTIONS["concept"] if a != "merge")
     return ACTIONS.get(it.kind, ("skip",))
 
 
-def list_items(s: Session, kind: str | None = None, limit: int = 50, offset: int = 0) -> dict[str, Any]:
+def list_items(s: Session, kind: str | None = None, limit: int = 50, offset: int = 0, first: int | None = None) -> dict[str, Any]:
+    """``first``: the item a link points to, ahead of the others."""
     q = select(ReviewItem).where(ReviewItem.status == "pending")
     cq = select(func.count()).select_from(ReviewItem).where(ReviewItem.status == "pending")
     if kind:
         q, cq = q.where(ReviewItem.kind == kind), cq.where(ReviewItem.kind == kind)
-    items = s.execute(q.order_by(ReviewItem.score.desc(), ReviewItem.id).offset(offset).limit(limit)).scalars()
+    items = s.execute(q.order_by(*([(ReviewItem.id == first).desc()] if first else []), ReviewItem.score.desc(), ReviewItem.id).offset(offset).limit(limit)).scalars()
     g = Graph(s)
     out = []
     for it in items:
@@ -106,6 +112,12 @@ def _context(g: Graph, it: ReviewItem) -> dict[str, Any]:
     ctx: dict[str, Any] = {}
     if it.kind == "evidence_review":
         return _reading_context(g, it)
+    if it.kind == "concept":
+        return _concept_context(g, it)
+    if it.kind == "reread":
+        return _reread_context(g, it)
+    if it.kind == "relation":
+        return _relation_context(g, it)
     for side in ("a", "b", "key", "claim", "topic", "new_claim"):
         key = it.payload.get(side)
         if not isinstance(key, str):
@@ -137,6 +149,51 @@ def _reading_context(g: Graph, it: ReviewItem) -> dict[str, Any]:
             "entities": [{"id": e.id, "name": e.canonical_name, "type": e.type} for e in found]}
 
 
+def _reread_context(g: Graph, it: ReviewItem) -> dict[str, Any]:
+    """The paper, the file the passage is from, and the entry the finding was compared with as it is now."""
+    work = g.by_key(it.payload["work"])
+    f = it.payload["finding"]
+    known = g.by_key((f.get("known") or {}).get("entity") or "")
+    link = g.s.execute(select(DocumentLink).where(DocumentLink.work_key == work.key, DocumentLink.raw_sha == f["passage"]["source_sha"],
+                                                  DocumentLink.active).limit(1)).scalar_one_or_none() if work is not None else None
+    return {"work": {"id": work.id, "name": work.canonical_name} if work is not None else None,
+            "known": {"id": known.id, "name": known.canonical_name, "type": known.type, "status": known.status} if known is not None else None,
+            "file": {"link_key": link.link_key, "name": link.name, "doc": link.doc, "mime": link.mime} if link is not None else None}
+
+
+def _relation_context(g: Graph, it: ReviewItem) -> dict[str, Any]:
+    """Both sides as they are now, with their papers, and the title of the paper each quotation is from."""
+    from .search import papers_of, source_works
+
+    p = it.payload
+    ends = {k: e for k in ("src", "dst") if (e := g.by_key(p[k])) is not None}
+    papers = source_works(g.s, [e.id for e in ends.values()])
+    out: dict[str, Any] = {k: {"id": e.id, "key": e.key, "name": e.canonical_name, "type": e.type, "status": e.status,
+                               "papers": papers_of(papers.get(e.id, []))} for k, e in ends.items()}
+    works = {r["work"]: w for side in ("source_refs", "target_refs") for r in p.get(side) or [] if r.get("work") and (w := g.by_key(r["work"])) is not None}
+    out["works"] = {k: {"id": w.id, "title": w.canonical_name} for k, w in works.items()}
+    return out
+
+
+def _concept_context(g: Graph, it: ReviewItem) -> dict[str, Any]:
+    """The assets as they are now with their papers, and the concepts they could go to instead."""
+    from .search import papers_of, source_works
+
+    found = {m["key"]: e for m in it.payload.get("members") or [] if (e := g.by_key(m["key"])) is not None and e.status != "rejected"}
+    papers = source_works(g.s, [e.id for e in found.values()])
+    axis, version = it.payload.get("axis"), None
+    concept = g.by_key(it.payload["concept"]) if it.payload.get("concept") else None
+    if concept is not None:
+        a = concept.attrs or {}
+        version = {"id": concept.id, "name": concept.canonical_name, **{k: a.get(k) for k in decisions.CONCEPT_FIELDS}}
+    return {"members": {k: {"id": e.id, "name": e.canonical_name, "type": e.type,
+                            "papers": papers_of(papers.get(e.id, []))} for k, e in found.items()},
+            "concept": version,
+            "concepts": [{"id": c.id, "key": c.key, "name": c.canonical_name} for c in g.s.execute(select(Entity).where(
+                Entity.type == "concept", Entity.status != "rejected").order_by(Entity.canonical_name)).scalars()
+                if (c.attrs or {}).get("axis") == axis] if concept is None else []}
+
+
 def claim_statements(g: Graph, claim: Entity, limit: int = 3) -> list[dict[str, Any]]:
     """What the papers behind a claim say: year, evidence, kind and strength of the evidence and the
     limits they state. Whether two claims agree cannot be told from their wording alone."""
@@ -151,7 +208,8 @@ def claim_statements(g: Graph, claim: Entity, limit: int = 3) -> list[dict[str, 
             for ed, w, year in rows[:limit]]
 
 
-def resolve(s: Session, item_id: int, action: str, note: str | None = None) -> dict[str, Any]:
+def resolve(s: Session, item_id: int, action: str, note: str | None = None, data: dict[str, Any] | None = None) -> dict[str, Any]:
+    """``data``: what goes with the answer beyond one line of text (which of the assets, a definition)."""
     it = s.get(ReviewItem, item_id)
     if it is None:
         raise LookupError(item_id)
@@ -173,7 +231,7 @@ def resolve(s: Session, item_id: int, action: str, note: str | None = None) -> d
         it.status, it.resolved_at = "obsolete", utcnow()
         return {"id": it.id, "status": it.status, "decision_id": None}
     try:
-        made = _apply(s, g, it, p, action, note)
+        made = _apply(s, g, it, p, action, note, data or {})
     except decisions.DecisionError as e:
         if "not found" not in str(e):
             raise
@@ -191,18 +249,23 @@ def resolve(s: Session, item_id: int, action: str, note: str | None = None) -> d
     return {"id": it.id, "status": it.status, "decision_id": made.id if made else None}
 
 
-OF_AN_EXPORT = ("evidence_review",)  # questions about one export: they wait while it is withdrawn
+OF_AN_EXPORT = ("evidence_review", "reread")  # questions about one export or file: they wait while it is withdrawn
 
 
 def _still_stands(s: Session, it: ReviewItem) -> bool:
     if it.kind not in OF_AN_EXPORT:
         return True
+    if it.kind == "reread":
+        from ..inference.reread import stands
+
+        return stands(s, Graph(s), it.payload)
     ex = s.get(Extraction, (it.payload or {}).get("extraction_id") or 0)
     return ex is not None and ex.is_current
 
 
 def follow_exports(s: Session) -> int:
-    """Questions about a withdrawn export leave the queue and come back with it."""
+    """Questions about a withdrawn export or a file that was taken off its paper leave the queue and come back
+    with it."""
     n = 0
     for it in s.execute(select(ReviewItem).where(ReviewItem.kind.in_(OF_AN_EXPORT),
                                                  ReviewItem.status.in_(("pending", "withdrawn")))).scalars():
@@ -267,12 +330,24 @@ def _checked_ref(refs: list[dict[str, Any]]) -> dict[str, Any] | None:
     return {"doc": r["doc"], **({"page": r["page"]} if r.get("page") else {})} if r else None
 
 
-def _apply(s: Session, g: Graph, it: ReviewItem, p: dict[str, Any], action: str, note: str | None):
+def _apply(s: Session, g: Graph, it: ReviewItem, p: dict[str, Any], action: str, note: str | None, data: dict[str, Any]):
     made = None
     if action == "skip":
         it.status = "skipped"
+    elif it.kind == "concept":
+        from . import concepts
+
+        made = concepts.settle(s, g, it, p, action, note, data)
+    elif it.kind == "relation":
+        from . import relations
+
+        made = relations.settle(s, g, it, p, action, note, data)
     elif it.kind == "evidence_review":
         made = _settle_reading(s, g, it, p, action, note)
+    elif it.kind == "reread":
+        from ..inference import reread
+
+        made = reread.settle(s, g, it, p, action, note, data)
     elif it.kind == "merge":
         if action == "merge":
             made = decisions.record(g, "merge", {"from": p["a"], "into": p["b"]})

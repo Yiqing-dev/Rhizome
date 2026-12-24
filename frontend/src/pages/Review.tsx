@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { api, ApiError, type AgentVerdict, type ClaimStatement, type OpenPoint, type ReviewItem } from "../api";
+import { api, errorText, type AgentVerdict, type AnswerData, type Answered, type ClaimStatement, type ConceptQuestion, type OpenPoint, type RereadQuestion, type ReviewItem } from "../api";
+import { ConceptForm, RelationForm, RereadForm, actionKey, answerOf, canAnswer, startOf } from "../components/DiscoveryReview";
 import { Note, Places, reasonText } from "../components/ReadingComparison";
 import { EmptyState, Loading, TypeBadge } from "../components/common";
 import { CheckIcon } from "../components/icons";
-import { useJob, useKeys, useLoad, useBusy, useRefreshOnFocus } from "../hooks";
+import { useJob, useKeys, useLoad, useBusy, useRefreshOnFocus, useUndo } from "../hooks";
 import { href, go } from "../router";
 
-const KINDS = ["", "merge", "topic_relation", "contradiction", "retro_tag", "synthesis", "suggestion", "evidence_review"];
+const KINDS = ["", "merge", "topic_relation", "contradiction", "retro_tag", "synthesis", "suggestion", "evidence_review", "concept", "relation", "reread"];
+const FORMS = ["concept", "relation", "reread"]; // answered with more than one word
 
 /** What one paper behind a claim says: two claims are the same, or opposed, only in their scope. */
 function Statement({ x }: { x: ClaimStatement }) {
@@ -82,6 +84,37 @@ function Doubt({ item, note, setNote }: { item: ReviewItem; note: string; setNot
   );
 }
 
+const modeOf = (it: ReviewItem) => (it.kind === "concept" ? (it.payload as unknown as ConceptQuestion).mode : undefined);
+
+/** What to call an item in the list. */
+function useLabel() {
+  const { t } = useTranslation();
+  return (it: ReviewItem): string => {
+    const p = it.payload;
+    if (it.kind === "suggestion") {
+      const more = p.value ?? p.other_name;
+      return `${t(`review.suggestion_short.${p.what}`)} · ${p.topic_name}${more ? `: ${more}` : ""}`;
+    }
+    if (it.kind === "concept") {
+      const c = p as unknown as ConceptQuestion;
+      return c.mode === "members" ? `${c.concept_name} + ${c.members.length}` : c.proposal?.name ?? `${t(`concept.axis.${c.axis}`)}: ${(c.words ?? []).join(" ") || c.members[0]?.name}`;
+    }
+    const short = (x: unknown) => { const w = String(x ?? ""); return w.length > 44 ? `${w.slice(0, 42).trimEnd()}…` : w; };
+    if (it.kind === "relation") return `${short(p.src_name)} – ${t(`edge.${p.type}`)} – ${short(p.dst_name)}`;
+    if (it.kind === "reread") return `${t(`reread.verdict.${(p as unknown as RereadQuestion).finding.verdict}`)}: ${(p as unknown as RereadQuestion).finding.text}`;
+    return p.a_name ?? p.name ?? p.new_text ?? p.statement ?? "";
+  };
+}
+
+function question(it: ReviewItem, t: (k: string, o?: Record<string, unknown>) => string): string {
+  const p = it.payload;
+  if (it.kind === "suggestion") return t(`review.suggestion.${p.what}`, { ...p });
+  if (it.kind === "merge" && p.type === "claim") return t("review.question.same_claim");
+  if (it.kind === "concept") return modeOf(it) === "members" ? t("concept.question_members", { name: p.concept_name }) : t(`concept.question.${p.axis}`);
+  if (it.kind === "reread") return t(`reread.question_${(p as unknown as RereadQuestion).finding.verdict === "new" ? "new" : "known"}`);
+  return t(`review.question.${it.kind}`, { ...p });
+}
+
 /** Batch, keyboard-only: j/k move, 1–5 pick an action, s skip. */
 export default function ReviewPage({ query }: { query?: URLSearchParams }) {
   const { t } = useTranslation();
@@ -89,13 +122,20 @@ export default function ReviewPage({ query }: { query?: URLSearchParams }) {
   const setKind = (k: string) => go("review", { kind: k || undefined });
   const [cur, setCur] = useState(0);
   const [note, setNote] = useState("");
-  const q = useLoad(() => api.review(kind || undefined), [kind]);
+  const first = Number(query?.get("item")) || undefined;  // a link to one question
+  const q = useLoad(() => api.review(kind || undefined, first), [kind, first]);
   useRefreshOnFocus(q.reload);
   const [, guard] = useBusy();
   const items = q.data?.items ?? [];
   const item = items[Math.min(cur, Math.max(0, items.length - 1))];
 
   useEffect(() => setNote(""), [item?.id]);  // what was typed belongs to the item it was typed for
+  const [typed, setTyped] = useState<{ id: number; data: AnswerData } | null>(null);
+  const data: AnswerData = !item || !FORMS.includes(item.kind) ? {} : typed?.id === item.id ? typed.data : startOf(item);
+  const setData = (d: AnswerData) => item && setTyped({ id: item.id, data: d });
+  const [last, setLast] = useState<{ it: ReviewItem; action: string; out: Answered; name: string } | null>(null);
+  const { undoing, undo } = useUndo(q.reload);
+  const label = useLabel();
 
   const [err, setErr] = useState<string | null>(null);
   const [agentMsg, setAgentMsg] = useState<string | null>(null);
@@ -122,23 +162,34 @@ export default function ReviewPage({ query }: { query?: URLSearchParams }) {
         const r = await api.applyAgent(agent?.min_confidence ?? 0.8);
         setAgentMsg(t("review.agent.applied", { n: r.applied }));
       } catch (e) {
-        setErr(String((e as ApiError).detail ?? e));
+        setErr(errorText(e, t));
       }
       q.reload();
     });
   }
   async function act(action: string) {
-    if (!item) return;
+    if (!item || !canAnswer(item, action, data)) return;
     await guard(async () => {
       try {
-        await api.resolve(item.id, action, note || undefined);
+        const out = await api.resolve(item.id, action, note || undefined, answerOf(item, action, data));
         setErr(null);
+        setNote("");
+        setLast(out.decision_id || out.extraction_id ? { it: item, action, out, name: (item.kind === "concept" && action === "accept" && data.name) || label(item) } : null);
+        setTyped(null);
       } catch (e) {
-        setErr(String((e as ApiError).detail ?? e));
+        setErr(errorText(e, t)); // what was typed stays
       }
-      setNote("");
       q.reload();
     });
+  }
+  async function takeBack() {
+    if (!last) return;
+    try {
+      await undo(last.out, last.it.payload.work as string | undefined);
+      setLast(null);
+    } catch (e) {
+      setErr(errorText(e, t));
+    }
   }
 
   useKeys((e) => {
@@ -149,11 +200,8 @@ export default function ReviewPage({ query }: { query?: URLSearchParams }) {
       const a = item.actions[Number(e.key) - 1];
       if (a) act(a);
     }
-  }, [items, item, note]);
+  }, [items, item, note, data]);
 
-  const label = (it: ReviewItem) => (it.kind === "suggestion"
-    ? `${t(`review.suggestion_short.${it.payload.what}`)} · ${it.payload.topic_name}${(it.payload.value ?? it.payload.other_name) ? `: ${it.payload.value ?? it.payload.other_name}` : ""}`
-    : it.payload.a_name ?? it.payload.name ?? it.payload.new_text ?? it.payload.statement ?? "") as string;
   return (
     <div className="stack">
       <div className="page-head">
@@ -161,7 +209,7 @@ export default function ReviewPage({ query }: { query?: URLSearchParams }) {
           <h1>{t("review.title")}</h1>
           <p className="sub">{t("review.keys")} <a href={href("decisions")}>{t("decisions.title")} →</a></p>
         </div>
-        <div className="row">
+        <div className="row wrap">
           <select value={kind} onChange={(e) => { setKind(e.target.value); setCur(0); }}>
             {KINDS.map((k) => <option key={k} value={k}>{k ? t(`review.kind.${k}`) : t("review.all")}</option>)}
           </select>
@@ -175,7 +223,7 @@ export default function ReviewPage({ query }: { query?: URLSearchParams }) {
           )}
         </div>
       </div>
-      {agent?.enabled && ((agent.unjudged ?? 0) > 0 || (agent.applicable ?? 0) > 0 || agentRun.running) && (
+      {agent?.enabled && !FORMS.includes(kind) && ((agent.unjudged ?? 0) > 0 || (agent.applicable ?? 0) > 0 || agentRun.running) && (
         <div className="notice row wrap">
           <span className="grow small">{t("review.agent.hint")}</span>
           {((agent.unjudged ?? 0) > 0 || agentRun.running) && (
@@ -195,6 +243,12 @@ export default function ReviewPage({ query }: { query?: URLSearchParams }) {
       {agentMsg && <div className="notice ok small">{agentMsg}</div>}
       <Loading error={q.error} loading={q.loading && !q.data} skeleton="review" />
       {err && <div className="notice error">{err}</div>}
+      {last && (
+        <div className="notice ok small row wrap" role="status">
+          <span className="grow">{t(actionKey(last.it.kind, last.action, modeOf(last.it)))}: {last.name.slice(0, 120)}</span>
+          <button type="button" className="link" disabled={undoing} onClick={takeBack}>{t(undoing ? "review.undoing" : "decisions.undo")}</button>
+        </div>
+      )}
       {q.data && !items.length && <EmptyState icon={<CheckIcon />} title={t("review.empty")} hint={t("review.empty_hint")} />}
       {items.length > 0 && (
         <div className="review-layout">
@@ -203,17 +257,18 @@ export default function ReviewPage({ query }: { query?: URLSearchParams }) {
               <li key={it.id} className={it === item ? "current" : ""} onClick={() => setCur(i)} tabIndex={0}
                   aria-current={it === item} onKeyDown={(e) => { if (e.key === "Enter") setCur(i); }}>
                 <span className="kind">{t(`review.kind.${it.kind}`)}{(it.payload.agent as AgentVerdict | undefined)?.action ? " · ✓" : ""}</span>
-                <span>{label(it).slice(0, 80)}</span>
+                <span>{label(it).slice(0, 130)}</span>
               </li>
             ))}
           </ol>
           {item && (
             <div className="panel">
               <span className="eyebrow">{t(`review.kind.${item.kind}`)}</span>
-              <div className="question">{item.kind === "suggestion"
-                ? String(t(`review.suggestion.${item.payload.what}`, { ...item.payload }))
-                : String(t(`review.question.${item.kind === "merge" && item.payload.type === "claim" ? "same_claim" : item.kind}`, { ...item.payload }))}</div>
-              {item.kind === "evidence_review" ? <Doubt item={item} note={note} setNote={setNote} /> : <div className="sides">
+              <div className="question">{question(item, t)}</div>
+              {item.kind === "concept" ? <ConceptForm key={item.id} item={item} data={data} set={setData} />
+                : item.kind === "relation" ? <RelationForm key={item.id} item={item} data={data} set={setData} canAsk={!!agent?.enabled} onAsked={() => { setTyped(null); q.reload(); }} />
+                : item.kind === "reread" ? <RereadForm key={item.id} item={item} data={data} set={setData} />
+                : item.kind === "evidence_review" ? <Doubt item={item} note={note} setNote={setNote} /> : <div className="sides">
                 <Side label={t(item.kind === "contradiction" ? "review.new_claim" : "review.side_a")} side={item.context.a ?? item.context.key ?? item.context.new_claim} />
                 <Side label={t(item.kind === "contradiction" ? "review.known_claim" : "review.side_b")} side={item.context.b ?? item.context.claim ?? item.context.topic} />
               </div>}
@@ -229,7 +284,7 @@ export default function ReviewPage({ query }: { query?: URLSearchParams }) {
                 {item.actions.map((a, i) => {
                   const suggested = (item.payload.agent as AgentVerdict | undefined)?.action;
                   const primary = suggested && suggested !== "skip" && item.actions.includes(suggested) ? a === suggested : i === 0;
-                  return <button key={a} className={primary ? "primary" : ""} onClick={() => act(a)}><kbd>{i + 1}</kbd> {t(`review.action.${a}`)}</button>;
+                  return <button key={a} className={primary ? "primary" : ""} disabled={!canAnswer(item, a, data)} onClick={() => act(a)}><kbd>{i + 1}</kbd> {t(actionKey(item.kind, a, modeOf(item)))}</button>;
                 })}
               </div>
             </div>

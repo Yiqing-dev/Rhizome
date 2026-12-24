@@ -22,7 +22,8 @@
     "topic": "Topic",
     "organism": "Organism",
     "modality": "Modality",
-    "observation": "Observation"
+    "observation": "Observation",
+    "concept": "Concept"
   },
   "edge": {
     "about": "about",
@@ -39,7 +40,18 @@
     "of_organism": "organism",
     "of_modality": "modality",
     "relates_to": "relates to",
-    "records": "records"
+    "records": "records",
+    "has_concept": "under the concept",
+    "solves": "solves",
+    "validates": "can check",
+    "complements": "complements",
+    "shares_assumption": "rests on the same assumption as",
+    "violates_assumption": "breaks an assumption of",
+    "alternative_to": "is an alternative to",
+    "generalizes": "generalizes",
+    "inspired_by": "was inspired by",
+    "requires": "requires",
+    "explains": "explains"
   },
   "status": {
     "candidate": "candidate",
@@ -87,7 +99,11 @@
     "any_claim": "Any claim",
     "with_jump": "Only logical leaps",
     "without_jump": "Without logical leaps",
-    "no_topic": "Without a topic"
+    "no_topic": "Without a topic",
+    "any_concept": "Any concept",
+    "no_concept": "Without a concept",
+    "concept_any": "In a concept or not",
+    "without_concept": "In no concept: {{axis}}"
   },
   "home": {
     "ingested": "Ingested {{work}}",
@@ -284,7 +300,8 @@
       "topic": "Topics",
       "organism": "Organisms",
       "modality": "Modalities",
-      "observation": "Observations"
+      "observation": "Observations",
+      "concept": "Concepts"
     }
   },
   "entity": {
@@ -383,7 +400,10 @@
       "retro_tag": "Retro-tag",
       "synthesis": "Synthesis",
       "suggestion": "Suggestion",
-      "evidence_review": "Check a reading"
+      "evidence_review": "Check a reading",
+      "concept": "Shared concept?",
+      "relation": "Relation between papers",
+      "reread": "Found on re-reading"
     },
     "question": {
       "merge": "Are “{{a_name}}” and “{{b_name}}” the same concept?",
@@ -392,7 +412,10 @@
       "retro_tag": "How does “{{name}}” relate to “{{topic_name}}”?",
       "synthesis": "Is the link between “{{a_name}}” and “{{b_name}}” useful?",
       "same_claim": "Do these two claims say the same thing?",
-      "evidence_review": "Does the paper say this?"
+      "evidence_review": "Does the paper say this?",
+      "concept": "What do these have in common?",
+      "relation": "Is there really such a relation between these two?",
+      "reread": "Add this to the paper?"
     },
     "action": {
       "merge": "Merge",
@@ -460,7 +483,8 @@
     "in_library": "In the library as",
     "evidence_note": "Put it in your own words (optional; it then counts as yours)",
     "evidence_effect_new": "An accepted point is added to the paper as an entry of its own; it can be withdrawn on the paper's page.",
-    "evidence_effect_known": "“No” takes the entry out of the library if no other paper has it, else only its link to this paper. It can be undone under Decisions."
+    "evidence_effect_known": "“No” takes the entry out of the library if no other paper has it, else only its link to this paper. It can be undone under Decisions.",
+    "undoing": "Undoing…"
   },
   "cards": {
     "title": "Review cards",
@@ -490,7 +514,7 @@
   },
   "digest": {
     "title": "Weekly digest",
-    "hint": "Close assets with no path between them, from different communities. Ask Claude (rhz_digest) to explain the promising ones.",
+    "hint": "Possible links between papers: relations with quotations from both sides, and similar items that nothing connects yet.",
     "run_now": "Run batch now",
     "pairs": "Unlinked pairs",
     "no_pairs": "No candidates this week.",
@@ -504,7 +528,8 @@
     "threshold_default": "default {{v}}, adjusted by your feedback",
     "threshold_reset": "reset",
     "note_placeholder": "What connects them, and which problem might it help? (saved as your idea when marked useful)",
-    "mark_read": "Mark read"
+    "mark_read": "Mark read",
+    "pairs_hint": "Close in meaning, with no path between them, and from different communities. Claude can explain them through rhz_digest."
   },
   "settings": {
     "title": "Settings",
@@ -731,7 +756,7 @@
     "revoked": "undone",
     "empty": "No decisions yet.",
     "confirm": "Undo decision #{{id}}? The library is rebuilt in the background.",
-    "undone": "Undid #{{id}}; rebuilding in the background.",
+    "undone": "Decision #{{id}} undone and the library rebuilt.",
     "already": "#{{id}} was already undone.",
     "op": {
       "merge": "merge",
@@ -750,7 +775,41 @@
       "contradict": "mark as contradicting",
       "set_questions": "correct questions",
       "make_cards": "add review cards",
-      "derive_claim": "claim from an observation"
+      "derive_claim": "claim from an observation",
+      "create_concept": "New concept",
+      "edit_concept": "Concept redefined",
+      "tag_concept": "Items of a concept",
+      "reject_candidate": "Suggestion turned down",
+      "relate": "Relation between papers"
+    },
+    "undoing": "Undoing #{{id}}. The library is being rebuilt…",
+    "scope": {
+      "create_concept": "The concept goes, and its items are no longer linked by it. The items themselves stay.",
+      "edit_concept": "The concept goes back to its earlier name and definition.",
+      "tag_concept": "The items added or removed by this decision go back to how they were before it.",
+      "reject_candidate": "The suggestion can come up again.",
+      "relate": "The link goes, with the quotations and conditions this decision added. The question comes back to the review queue."
+    },
+    "field": {
+      "from": "From",
+      "into": "Into",
+      "concept": "Concept",
+      "key": "Entry",
+      "work": "Paper",
+      "src": "Between",
+      "type": "Kind",
+      "dst": "And",
+      "a": "One",
+      "b": "Other",
+      "axis": "Grouping",
+      "name": "Name",
+      "alias": "Alias",
+      "text": "Text",
+      "status": "State",
+      "add": "Added",
+      "members": "Belongs here",
+      "reject": "Left out",
+      "definition": "Definition"
     }
   },
   "edit": {
@@ -1167,5 +1226,294 @@
       "review": "Structured review, original text"
     },
     "checked_note": "That a place exists was checked by the program. Whether it supports the statement is the model's judgement."
+  },
+  "concept": {
+    "title": "Concepts across topics",
+    "sub": "Items from different topics that share a line of thought, a question or a principle. Three independent groupings; the topic tree stays as it is.",
+    "kind": "Kind of concept",
+    "axis": {
+      "pattern": "Way of thinking",
+      "problem": "Research question",
+      "principle": "Principle"
+    },
+    "axis_hint": {
+      "pattern": "How something is approached: an experimental or computational move used again elsewhere.",
+      "problem": "What is being asked, whatever method answers it.",
+      "principle": "Why it holds: a mechanism or rule that is not tied to one system."
+    },
+    "name": "Name",
+    "name_hint": {
+      "pattern": "e.g. perturb, then read out the response",
+      "problem": "e.g. telling cause from correlation in snapshots",
+      "principle": "e.g. rare states are lost by averaging"
+    },
+    "rules": "What belongs here and what does not",
+    "include": "Belongs here",
+    "exclude": "Does not belong here",
+    "examples": "Examples",
+    "counter_examples": "Counter-examples",
+    "words": "Words they share",
+    "who": "Which of these belong together?",
+    "weak": "weak fit",
+    "more": "{{n}} more candidates follow once this is answered.",
+    "proposed": "Name and definition were proposed by {{model}}. Change them as you like.",
+    "or_merge": "Or add them to a concept you have",
+    "choose": "Choose a concept…",
+    "near": "Similar",
+    "others": "Others",
+    "effect_group": "The ticked items are linked to the concept. Their own content stays as it is, and you can undo this under Decisions.",
+    "effect_members": "Ticked items are added. The others are recorded as not belonging and are not suggested for this concept again. You can undo this under Decisions.",
+    "question": {
+      "pattern": "Is there one way of thinking behind these?",
+      "problem": "Do these ask the same question?",
+      "principle": "Is there one principle behind these?"
+    },
+    "question_members": "Which of these belong to “{{name}}”?",
+    "action": {
+      "accept": "Create the concept",
+      "merge": "Add to the chosen concept",
+      "reject": "Nothing in common",
+      "members_accept": "Add the ticked ones",
+      "members_reject": "None of them"
+    },
+    "waiting": "To review: {{n}}",
+    "scan": "Look for shared concepts",
+    "scanning": "Looking…",
+    "full": "Go through the whole library again",
+    "name_groups": "Ask Claude for names…",
+    "name_confirm": "Send the waiting groups (names and short descriptions of their items) to the Anthropic API for suggested names and definitions? This uses your API key. Nothing changes until you accept a suggestion.",
+    "schedule": "Runs on this computer. Next automatic look after {{every}} new papers ({{n}} so far).",
+    "scan_done": "Items looked at: {{scanned}}. New groups: {{groups}}. New candidates for existing concepts: {{members}}.",
+    "named": "Groups with a suggested name: {{n}}.",
+    "none_yet": "None yet.",
+    "unclassified": "In none: {{n}}",
+    "show_members": "Show what belongs to {{name}}",
+    "new": "New concept",
+    "create": "Create",
+    "new_effect": "Afterwards the library is searched on this computer for items that may belong here. You are asked about each.",
+    "version": "Definition {{n}}",
+    "by_user": "worded by you",
+    "by_model": "worded by {{model}}, accepted by you",
+    "in_search": "Search within it",
+    "no_definition": "No definition yet.",
+    "edit": "Change the definition",
+    "edit_effect": "Members stay, marked as confirmed under the older definition until you confirm them again.",
+    "members_n": "Belongs here ({{n}})",
+    "to_confirm": "Possible new members: {{n}}",
+    "no_members_yet": "Nothing here yet. Items can be added on their own pages or through the review queue.",
+    "older": "older definition",
+    "older_hint": "Confirmed before the definition was changed.",
+    "still": "Still belongs",
+    "remove": "Remove",
+    "add": "Add to concept",
+    "add_new": "Create and add",
+    "add_placeholder": "Concept: choose one or type a new name"
+  },
+  "relation": {
+    "title": "Relations between papers",
+    "sub": "Possible links between findings of different papers, found on this computer from the words of both. Nothing is linked before you agree.",
+    "all_waiting": "All waiting: {{n}}",
+    "none": "No relations to look at.",
+    "held": "{{n}} more are held back and come up as you answer.",
+    "open_form": "Change before accepting",
+    "why_asked": "Why this came up",
+    "more_evidence": "there are more quotations of this kind",
+    "type": "Relation",
+    "evidence": "Evidence",
+    "dependency": "Dependency",
+    "dependency_open": "not stated",
+    "hard": "cannot do without",
+    "usual": "usually used",
+    "turn": "Turn round",
+    "rationale": "Why it holds",
+    "conditions": "Conditions",
+    "counterevidence": "What speaks against it",
+    "effect": "Accepting adds this link with both quotations. You can undo it under Decisions.",
+    "action": {
+      "accept": "Yes, link them",
+      "reject": "No such relation",
+      "skip": "Skipped"
+    },
+    "status": {
+      "shown": "shown",
+      "potential": "can be tested",
+      "tentative": "hypothesis"
+    },
+    "status_hint": {
+      "shown": "One of the papers reports this result.",
+      "potential": "The data could test it. Nobody has shown the result yet.",
+      "tentative": "A guess from similar wording. Neither paper says so."
+    },
+    "confirmed": {
+      "shown": "Results already shown ({{n}})",
+      "potential": "Could be tested with these data ({{n}})",
+      "tentative": "Hypotheses ({{n}})"
+    },
+    "rule": {
+      "problem": "one statement leaves a point open, the other describes something that may settle it",
+      "validation": "one statement still needs a test, the other describes data that may allow it",
+      "assumption": "both statements name the same kind of assumption",
+      "violation": "one statement gives a limit or an assumption, the other a feature that may go against it",
+      "same_task": "both turn the same kind of input into the same kind of result",
+      "same_principle": "both rest on the same principle",
+      "prerequisite": "one statement names what it needs, the other describes something like it",
+      "explanation": "one statement describes something seen, the other may explain it",
+      "gap": "what one lacks, the other describes",
+      "broader": "both make the same kind of statement; one may hold for more cases",
+      "named": "one names the other in its text"
+    },
+    "needs": {
+      "solves": "Which problem, and how is it solved?",
+      "validates": "What result would confirm it, and what would refute it?",
+      "complements": "What does each cover that the other lacks?",
+      "shares_assumption": "Which assumption?",
+      "violates_assumption": "Which assumption fails, and under which conditions?",
+      "alternative_to": "For which task can one stand in for the other?",
+      "generalizes": "What is the special case?",
+      "inspired_by": "Where does the paper say so?",
+      "requires": "What is needed, and for which step?",
+      "explains": "Which observation, by which mechanism?"
+    },
+    "ask": "Ask Claude about this one…",
+    "ask_confirm": "Send both quotations and the names of the two papers to the Anthropic API? This uses your API key. The answer is only an opinion; you still decide.",
+    "no_judgement": "Claude gave no answer on this one.",
+    "holds": {
+      "yes": "{{model}}: holds ({{type}})",
+      "no": "{{model}}: does not hold",
+      "cannot_tell": "{{model}}: cannot tell from this"
+    },
+    "bases": "What this rests on ({{n}})",
+    "here": "This entry",
+    "by": {
+      "local": "found on this computer, accepted by you",
+      "model": "judged by {{model}}, accepted by you",
+      "user": "added by you"
+    }
+  },
+  "reread": {
+    "title": "Read the originals again for this question",
+    "sub": "See what the library knows and which passages may say more",
+    "question": "Your question",
+    "question_topic": "A question about {{name}} (empty: its definition)",
+    "within": "Only papers of this topic",
+    "look": "Find passages",
+    "look_again": "Search again",
+    "looking": "Searching…",
+    "local": "This search runs on this computer. Nothing is sent before you choose passages and agree below.",
+    "known_n": "Known in the library ({{n}})",
+    "known_none": "Nothing in the library answers this yet.",
+    "reports_n": "Mentioned in reports ({{n}})",
+    "reports_hint": "Reports are summaries. They show where to look but do not count as evidence.",
+    "passages": "Passages of the originals",
+    "pick_new": "Tick what the library lacks ({{n}})",
+    "pick_none": "Clear",
+    "no_passages": "No matching passages in papers or supplements. Papers without a PDF cannot be searched.",
+    "entries_n": "entries in the library: {{n}}",
+    "missing": {
+      "no_pdf": "No PDF of this paper: its own text cannot be read.",
+      "not_attached": "The entries refer to {{file}}, which is not attached."
+    },
+    "by": {
+      "words": "found by your words",
+      "meaning": "found by meaning",
+      "report": "a report points here"
+    },
+    "tokens": "about {{n}} tokens",
+    "cover": {
+      "none": "Nothing similar in the library",
+      "similar": "The library has something similar",
+      "same_place": "The library has an entry from the same place"
+    },
+    "same_place": "same place",
+    "chosen": "Chosen: {{passages}} passages from {{papers}} papers",
+    "about_tokens": "about {{n}} tokens of input",
+    "too_many": "At most {{passages}} passages from {{papers}} papers at a time.",
+    "no_model": "To have these passages read, enable Claude for reading in the settings.",
+    "max_calls": "At most this many requests",
+    "max_calls_hint": "One per paper, a second one only to correct a faulty answer.",
+    "allow": "Send these {{passages}} passages, the text next to them, the question and the known entries of these papers to {{model}} (Anthropic API), in at most {{calls}} requests.",
+    "start": "Read these passages",
+    "again": "Read them once more",
+    "export": "Save the plan",
+    "already": "Already read for this question: {{n}}. The findings are below; nothing was sent again.",
+    "rounds": "Rounds so far",
+    "running": "Paper {{n}} of {{total}}",
+    "state": {
+      "done": "done",
+      "needs_review": "done, findings to review",
+      "partial": "partly done",
+      "failed": "failed",
+      "cancelled": "stopped",
+      "unknown_outcome": "outcome unknown"
+    },
+    "used": "{{n}} of {{most}} requests · tokens: {{input}} in, {{output}} out",
+    "unprocessed": "Papers not read: {{n}}. {{why}}",
+    "passages_n": "passages: {{n}}",
+    "nothing_found": "Nothing was found.",
+    "nothing_in": "Passages with nothing on the question: {{n}}",
+    "unaccounted": "Passages the model said nothing about: {{n}}",
+    "open": "Still open",
+    "waiting": "Waiting for your answer",
+    "not_asked_known": "The library already has this.",
+    "not_asked_unsure": "Not put forward: the quotation could not be confirmed.",
+    "asked_before": "you were asked about this before",
+    "asked": "Question",
+    "found": "Found in the paper",
+    "known": "In the library",
+    "why": "The model's reason",
+    "verdict": {
+      "duplicate": "known already",
+      "condition": "adds a condition",
+      "contrary": "speaks against it",
+      "new": "new",
+      "unverified": "not confirmed"
+    },
+    "kind": {
+      "claim": "claim",
+      "observation": "observation",
+      "issue": "problem",
+      "idea": "idea",
+      "dataset": "dataset",
+      "method": "method"
+    },
+    "reason": {
+      "no_passage": "names no passage",
+      "quote_not_found": "quotation not in the passage",
+      "other_numbers": "has numbers the passage lacks",
+      "no_entry": "does not say which entry it adds to"
+    },
+    "question_new": "Add this finding to the paper?",
+    "question_known": "Does this really change what the library says?",
+    "file_as": "File it as",
+    "own_words": "In your own words (optional, then marked as yours)",
+    "filed": {
+      "claim_of": "one more statement of the same claim",
+      "claim": "a claim of its own",
+      "observation": "an observation",
+      "issue": "a problem of the paper",
+      "idea": "an idea",
+      "dataset": "a dataset",
+      "method": "a method"
+    },
+    "effect": "Accepting adds one entry to this paper with its place in the file. Existing entries stay as they are. You can withdraw it on the paper's page.",
+    "action": {
+      "accept": "Add to the paper",
+      "reject": "Not right"
+    },
+    "error": {
+      "no_question": "Enter a question or open this from a topic.",
+      "no_topic": "This topic is gone.",
+      "no_paper": "This paper is gone.",
+      "plan_expired": "The library has changed since this search. Search again; your ticks are kept where the passages are the same.",
+      "plan_altered": "The plan was changed after it was made. Search again.",
+      "not_a_plan": "This plan was made by another version. Search again.",
+      "not_in_plan": "A chosen passage is not part of this search. Search again.",
+      "nothing_chosen": "Choose at least one passage.",
+      "over_limit": "More is chosen than the limits allow.",
+      "bad_limit": "The limits are not valid.",
+      "bad_run_id": "This round could not be started. Try again.",
+      "model_changed": "The model was changed in the settings. Look at the line above again and agree once more.",
+      "budget_calls": "The number of requests you allowed is used up."
+    }
   }
 }
