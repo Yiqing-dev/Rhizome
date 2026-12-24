@@ -35,6 +35,8 @@ jobs:
         run: python -m pytest backend/tests -q
         env:
           RHIZOME_OFFLINE: "1"
+      - name: What a reading kept (made-up papers)
+        run: rhz bench-extraction backend/tests/fixtures/knowledge-bench --out bench-out --offline
       - name: Lint
         run: ruff check backend
       - name: Type check (informational)

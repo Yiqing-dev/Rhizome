@@ -1,0 +1,33 @@
+{
+ "model": "scripted",
+ "params": {
+  "effort": "high",
+  "max_tokens": 32000
+ },
+ "prompt_version": "reconcile-v1",
+ "inputs": {
+  "p01": [
+   "02191ae9a60a64a13aa98cc8bdd3ff22a6326b598e9257343bc1b4324b710cd7"
+  ],
+  "p02": [
+   "92c4d43f69194494dc36eadb54b366cda9e1db7eacf766765889f685d50d61df"
+  ],
+  "p03": [
+   "81fa52bbf5e7a67ef3266e5b09ebab56eda13444728b84ec5266c187e703b504"
+  ]
+ },
+ "made_from": {
+  "p01": {
+   "B": "7b93a14416cccf53186f7981067411984b93070554ebb161886986b7b31c03ab",
+   "C": "f7fcef5581a7b0f8a67c8fc8e348bcc53923d3502b8aff969a4800c4e42a9f37"
+  },
+  "p02": {
+   "B": "00a6443859e36eff2d3bcabe132a4f8960982d1280978e0e154672aaa1f921c4",
+   "C": "fa41dd92b149e8569854b2b5b73ee1effcd11c297b3c853e8d8bf9f33ebb095a"
+  },
+  "p03": {
+   "B": "1e65020737ee5a4ca3ab867331d6e2100f4d5bed8f35449054b868e64d102738",
+   "C": "f7ddfa2890ba4c4cdb1b84080dcec8a66bdeed30ee7985e383d0c2470556f419"
+  }
+ }
+}

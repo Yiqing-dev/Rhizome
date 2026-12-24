@@ -10,7 +10,7 @@ Passages of reports and papers are results of their own (``scope``)."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 from sqlalchemy import case, func, literal, or_, select, text
 from sqlalchemy.exc import OperationalError
@@ -26,6 +26,7 @@ from ..pipeline.graph import embed_texts, entity_text, knn
 DEFAULT_TYPES = ("work", "dataset", "method", "idea", "claim", "observation", "topic")
 RRF_K = 60
 RERANK_TOP = 50
+LEADERS = 3  # of each way of searching (words, vectors), how many the reranker reads whatever their fused place
 
 
 @dataclass
@@ -225,6 +226,7 @@ def search(s: Session, q: str, f: Filters | None = None, limit: int = 20, offset
     kinds = SCOPES[f.scope]
     terms = ev.terms_of(q)
     fused: dict[int, float] = {}  # entity id -> score
+    first: dict[int, int] = {}  # entity id -> its best place in any one ranking
     evidence: dict[int, list[ev.Found]] = {}
     if f.scope in ("assets", "all"):
         vec_hits = [i for i, _ in knn(s, qvec, types=f.types, k=200)]
@@ -232,11 +234,13 @@ def search(s: Session, q: str, f: Filters | None = None, limit: int = 20, offset
         for ranked in (vec_hits, kw_hits):
             for r, i in enumerate(ranked):
                 fused[i] = fused.get(i, 0.0) + 1.0 / (RRF_K + r + 1)
+                first[i] = min(r, first.get(i, r))
         if f.edge_type is None or f.edge_type in SOURCE_EDGE_TYPES:
             for x in ev.find(s, q, qvec, [k for k in kinds if k not in ev.PASSAGES], f):
                 if x.entity_id not in evidence:  # its best piece of evidence counts, not how many it has
                     fused[x.entity_id] = fused.get(x.entity_id, 0.0) + x.fused
                 evidence.setdefault(x.entity_id, []).append(x)
+                first[x.entity_id] = min(x.rank, first.get(x.entity_id, x.rank))
     names = dict(s.execute(select(Entity.id, Entity.key).where(Entity.id.in_(fused))).all())
     order = apply_filters(s, sorted((i for i in fused if i in names), key=lambda i: (-fused[i], names[i])), f)
     if f.logic_jump is not None:
@@ -255,6 +259,8 @@ def search(s: Session, q: str, f: Filters | None = None, limit: int = 20, offset
     # one list of both, by fused score; ("e", entity id) or ("p", row id)
     units = sorted([("e", i) for i in order] + [("p", i) for i in passages],
                    key=lambda u: (-(fused[u[1]] if u[0] == "e" else passages[u[1]].fused), u[0], names.get(u[1], u[1]) if u[0] == "e" else u[1]))
+    if rerank:
+        units = _with_leaders(units, rerank_top, lambda u: first[u[1]] if u[0] == "e" else passages[u[1]].rank)
     head = units if passages else units[:max(rerank_top, offset + limit)]  # neighbours are folded below
     ents = {e.id: e for e in s.execute(select(Entity).where(Entity.id.in_([i for t, i in head if t == "e"]))).scalars()}
     head = [u for u in head if u[0] == "p" or u[1] in ents]
@@ -269,8 +275,8 @@ def search(s: Session, q: str, f: Filters | None = None, limit: int = 20, offset
         for eid, alias in s.execute(select(EntityAlias.entity_id, EntityAlias.alias)
                                     .where(EntityAlias.entity_id.in_([i for t, i in top if t == "e"]))).all():
             aliases.setdefault(eid, []).append(alias)
-        best = {i: evidence[i][0].id for t, i in top if t == "e" and i in evidence}
-        best = dict(sorted(best.items(), key=lambda kv: -evidence[kv[0]][0].fused)[:max(1, rerank_top * RERANK_EVIDENCE // RERANK_TOP)])
+        lead = {i: next((x for x in evidence[i] if x.rank < LEADERS), evidence[i][0]) for t, i in top if t == "e" and i in evidence}
+        best = {i: lead[i].id for i in sorted(lead, key=lambda i: (lead[i].rank >= LEADERS, -lead[i].fused))[:max(1, rerank_top * RERANK_EVIDENCE // RERANK_TOP)]}
         rows = ev.rows_of(s, [*best.values(), *(i for t, i in top if t == "p")])
         docs = [entity_text(ents[i]) + "\n" + "\n".join(aliases.get(i, [])[:20]) if t == "e" else _passage_text(rows[i])
                 for t, i in top] + [rows[c].text for c in best.values()]
@@ -314,6 +320,18 @@ def search(s: Session, q: str, f: Filters | None = None, limit: int = 20, offset
                             folded=folded.get(i, [])))
     ev.add_parents(s, [v for h in out for v in h.get("matched_evidence", [])])
     return out
+
+
+def _with_leaders(units: list[tuple[str, int]], window: int, rank: Callable[[tuple[str, int]], int]) -> list[tuple[str, int]]:
+    """``units`` with the first of each ranking inside the window the reranker reads, in place of its last
+    ones. In a large library hundreds of passages do fairly well by words and by meaning, and the only one
+    that has the rare word asked for, first by words and nowhere by meaning, would come after them."""
+    late = sorted((u for u in units[window:] if rank(u) < LEADERS), key=rank)[:window // 4]
+    room = [u for u in units[:window] if rank(u) >= LEADERS]
+    late = late[:len(room)]
+    moved = {*late, *room[len(room) - len(late):]}
+    return ([u for u in units[:window] if u not in moved] + late
+            + [u for u in units[:window] if u in moved] + [u for u in units[window:] if u not in moved])
 
 
 def _passage_text(row: Any) -> str:

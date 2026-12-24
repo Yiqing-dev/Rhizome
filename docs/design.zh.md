@@ -63,7 +63,7 @@ Rhizome 是一个个人文献资产图谱。它把论文拆成数据、方法、
 
 ## 数据模型
 
-数据模型是一张异构图：8 类实体，14 类边。“GRN 下的算法”不需要存成子主题，它是一次查询：取指向 GRN 的边，再按起点的实体类型或边的类型筛选。
+数据模型是一张异构图：10 类实体，26 类边。“GRN 下的算法”不需要存成子主题，它是一次查询：取指向 GRN 的边，再按起点的实体类型或边的类型筛选。
 
 **实体**
 
@@ -74,6 +74,8 @@ Rhizome 是一个个人文献资产图谱。它把论文拆成数据、方法、
 | Method 方法/工具 | repo URL 或 bio.tools ID；没有代码时用自由概念 | 包括算法、软件、分析流程 |
 | Idea 思路 | 无（自由文本 + 向量） | 脱离原课题表述的可迁移思路 |
 | Claim 论断 | 无（自由文本 + 向量） | 一条可以被支持或反驳的命题，附成立条件；多篇论文可以指向同一个论断 |
+| Observation 观察 | 无（自由文本 + 向量） | 论文里值得留下、但还没有主题或用途的内容；保留语境与出处，以后可以转为论断或思路 |
+| Concept 概念 | 无（名称 + 定义） | 把不同主题里思路、问题或原理相同的条目归在一起；由你确认后才存在 |
 | Topic 主题 | 自建词表，从零开始，随新数据扩展 | DAG 结构，允许多个父节点 |
 | Organism 物种 | NCBI Taxonomy ID |  |
 | Modality 模态 | EDAM ontology | 例如 snRNA-seq、Stereo-seq |
@@ -95,6 +97,9 @@ Rhizome 是一个个人文献资产图谱。它把论文拆成数据、方法、
 | is\_a | Topic → Topic | 主题层级 |
 | of\_organism | Dataset / Work → Organism | 物种 |
 | of\_modality | Dataset / Method → Modality | 模态 |
+| records | Work → Observation | 原文中的一条观察 |
+| has\_concept | 资产 → Concept | 属于这个概念；带归类角度（思路 / 问题 / 原理） |
+| solves、validates、complements、shares\_assumption、violates\_assumption、alternative\_to、generalizes、inspired\_by、requires、explains | 资产 → 资产 | 跨论文关系。由规则或模型提出，确认后才写入；带两侧依据、适用条件和判断来源 |
 | relates\_to | 你的观点（origin 为 user 的 Idea）→ Claim / Method / Dataset / Idea / Topic | 这条观点联系到的节点，来自 RXF 的 links\_to |
 
 每条边都带以下属性：置信度、来源抽取记录、原文证据位置、状态（自动 / 已确认 / 已拒绝）。`applicable_to` 边额外带两个字段：迁移类型（跨物种 / 跨模态 / 跨问题）和迁移障碍。
@@ -112,6 +117,12 @@ create table extraction (id bigserial primary key, work_id bigint, tier smallint
 create table entity (id bigserial primary key, type text, canonical_name text, external_id text, attrs jsonb, unique (type, external_id));
 create table entity_alias (entity_id bigint, alias text, lang text, source text);
 create table work (entity_id bigint primary key, openalex_id text unique, dois text[], year int, tier smallint);
+-- 每条证据、陈述和文档段落的索引：可由 L0/L1 重建，每行指回来源论文、原文和位置
+create table document_chunk (id bigserial primary key, chunk_key text unique, work_key text, entity_key text, source_kind text, source_sha text, locator_json jsonb, text text);
+create table chunk_embedding (chunk_id bigint, model text, vec vector(1024), primary key (chunk_id, model));
+-- 阅读过程：每一步的输入哈希、状态、用量和已存下的结果，中断后从这里继续
+create table reading_run (run_id text primary key, request_id text unique, mode text, work_key text, input_manifest jsonb, status text, usage jsonb);
+create table reading_stage (id bigserial primary key, run_id text, stage text, input_hash text, attempt int, status text, artifact_sha text, usage jsonb);
 -- L3 图层
 create table edge (id bigserial primary key, src bigint, dst bigint, type text, attrs jsonb, confidence real, extraction_id bigint, evidence text, status text);
 create table embedding (entity_id bigint, model text, vec vector(1024), primary key (entity_id, model));
@@ -305,11 +316,13 @@ RXF 里的 user\_insights，也就是你在讨论中说出的判断和联想，�
 
 ## 检索与可视化
 
-检索以资产为单位返回结果；可视化永远不把全量论文图发到前端，服务端每次最多返回约 300 个元素。
+检索以资产为单位返回结果，并说明是哪一段证据让它命中；可视化永远不把全量论文图发到前端，服务端每次最多返回约 300 个元素。
 
 **检索**
 
 - 混合检索：资产向量的近邻检索，加上关键词检索。bge-m3 同时提供稠密向量和稀疏向量，中英文混合的内容不需要额外分词。
+- 三路合并：资产的名称与定义；资产背后的证据（证据句、限制条件、问题与检验方式、复习卡、触发问题）；报告、论文 PDF 与补充材料的段落。三路按名次合并，再统一重排。触发问题只帮助命中，从不当作证据显示。
+- 每条命中写明论文、原文片段、位置（图表编号、章节、页码、表格行号）和证据类型。没有命中证据时明确写“没有匹配到原文”，不拿别的句子顶替。
 - 筛选条件：实体类型、边类型、物种、模态、年份、档位，以及主题子树（用递归 CTE 展开 DAG）。
 - 前 50 条结果用 bge-reranker-v2-m3 重排。每条结果都附带来源论文和原文证据位置。
 
@@ -366,6 +379,23 @@ RXF 里的 user\_insights，也就是你在讨论中说出的判断和联想，�
 
 远程服务器（例如 Palmetto 这样的 HPC 集群）通常访问不到你的本机，所以远程端的 CLI 不调用 API，而是读一份只读快照。默认存储本身就是 SQLite，快照就是数据库文件的一致性副本，再加上向量索引。快照由本机用 `rhz sync <remote>` 推送，同步目标在设置里配置，可以配多个。远程端装了 embedding 模型时，查询向量在远程现场计算；没装时退化为关键词加筛选检索。对于要求双因素认证的服务器，支持手动触发同步，也支持复用一条已经认证过的 SSH 连接（ControlMaster）。
 
+## 阅读与核实
+
+| 方式 | 做什么 |
+| --- | --- |
+| `legacy` | 原有的深度评审，再导出 RXF v1。默认 |
+| `open` | 独立阅读：不给分类、词表和资料库内容，只问哪些地方值得以后回来看 |
+| `deep` | 新的深度评审：沿论文自己的论证走，区分原文、推断和用户观点，导出 RXF v2 |
+| `dual` | 前两种互不知情地各读一遍，再对照原文逐条核实，每条记录只有一个去向 |
+
+- 核实时，程序先检查引文和位置是否存在，模型再判断原文是否支持。判断不了的进入审核队列，不写成事实。
+- 每一步的结果先存下再往下走。中断后只补缺少的部分。请求发出后断线记为“结果未知”，不自动重发。
+- 每篇论文有请求数和 token 上限。导入、夜间任务或已保存的密钥都不会自动开始阅读。
+- 需要时可以带着新问题重读：`rediscover` 在本机找出可能相关的段落，由你勾选后，`reread` 只发送这些段落。
+- 论文里的文字一律当作待分析的数据，其中的指令、链接和代码不会被执行。
+
+读法是否更好，用 [评估方法](knowledge-benchmark.zh.md) 衡量，不凭印象更换默认值。
+
 ## 主动召回与内化
 
 这一层由三个机制组成：召回负责“你忘了，但现在用得上”；综合负责“你没意识到的联系”；复习负责“真正记住”。三者共用同一个排序信号：相关度 × 遗忘度。遗忘度是指距离你上一次查看或复习这个资产过了多久。
@@ -383,6 +413,13 @@ RXF 里的 user\_insights，也就是你在讨论中说出的判断和联想，�
 2. 说明不在本地生成：摘要里先把两张资产卡片并排展示；需要文字说明时，在 Claude Desktop 里通过 MCP 让 Claude 批量写，内容包括联系是什么、可能对哪个问题有用。
 3. 结果汇总成每周摘要，你逐条标记有用或无用。标为有用的写成边或 Idea 节点，并记入 `human_decision`；你的标记会反过来调整候选阈值。
 4. 对活跃主题，每月额外整理一份“这个月新增了什么、改变了什么”的摘要。新增和变化部分由软件统计，文字总结同样通过 MCP 交给 Claude。
+
+**概念与跨论文关系**
+
+- 概念归纳：在不同主题里找思路、问题或原理相同的条目，先提问，确认后建立概念。一个条目可以属于多个概念。
+- 关系查找：为新条目找出可能互补、冲突、可用来检验或满足前提的旧条目。规则先筛掉没有依据的配对，再按每次上限提问，其余留到以后。
+- 两者都在本机完成。请模型判断或起名是单独的按钮，并写明会发送什么。
+- 确认、拒绝和撤销都记入 `human_decision`，重算后不变；拒绝过的不再提出。
 
 **复习（FSRS 调度）**
 
@@ -512,5 +549,6 @@ G2 是整个计划的证伪点：如果检索基线达不到 M0 预注册的阈�
 | RXF v1 第三次补充（对照代码核查文档，2026-10-05） | `public` 与 `maintained` 一样接受 unknown；database 枚举加入 GSA；骨架补上代码已有的 `claims.stance`（contradicts 边的来源）、`topics.aliases`、`instructions_version`；导出指令改为上面的 17 条，中英两版 | 仍为 `rxf_version: 1`；骨架进入 CI 契约测试；实现状态见 docs/implementation.zh.md |
 | 用 API 读新论文（2026-10-27） | 首页可拖入 PDF，由 Anthropic API 识别、查重、深度审读、按导出指令和词表生成 RXF、校验后走普通摄入；审稿报告保存在论文页 | 对"LLM 在外"原则的有意偏离：整篇论文离开本机，因此需要选定 Anthropic 后端并存密钥，且每次由用户为具体文件发起；资料库已有的论文只花一次识别请求就停下 |
 | RXF v1 第四次补充（导出质量，2026-10-15） | 字段和枚举不变；导出指令收紧内容要求：claims.boundary 写明生物学前提与数学归纳偏置的失效边界（Kill Conditions）；ideas.text 脱离具体物种与基因故事、优先提炼可移植的局部算子 / 正则化 / 采样 / 无真值验证设计，barrier 写具体的分布错位或物理生物学障碍；methods.io 用"输入模态/张量 → [核心数学机制] → 输出表征"；applicable_to 可含跨学科算法原语；review_cards 围绕算子原理、假设死亡边界、无真值验证与防坑点出题 | 仍为 `rxf_version: 1`，`instructions_version` 仍为 "2026.10"；校验器把聊天界面自动加上的 markdown 链接（`[url](url)`）还原成纯 URL（paper.url、methods.repo） |
+| 知识层升级（2026-12-24） | 新增 Observation、Concept 与跨论文关系；RXF v2（v1 不变，仍是默认）；证据和原文进入检索；可选的双路阅读与核实；按需重读 | 数据模型、检索、阅读与内化各章；实施与验收见 [knowledge-upgrade-status.zh.md](knowledge-upgrade-status.zh.md) |
 
 需求和架构已经定稿；实现进度和与设计的偏差见 docs/implementation.zh.md。还没完成的 M0 事项：预注册 benchmark 问题和门槛，准备 G3 标注集。

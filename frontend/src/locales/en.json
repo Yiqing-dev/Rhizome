@@ -877,7 +877,8 @@
     "existing": "This paper already had {{n}} export(s); both are kept.",
     "replace": "Replace the earlier ones",
     "replaced": "{{n}} earlier export(s) retracted, rebuilding; undo under Decisions.",
-    "attached": "With it:"
+    "attached": "With it:",
+    "interrupted_title": "Import interrupted"
   },
   "claim": {
     "key": "Evidence:",
@@ -1014,7 +1015,8 @@
     },
     "by_hand": "added by hand, independence not checked",
     "rows": "rows: {{n}}",
-    "left_out": "very large: only the first {{n}} passages are searched"
+    "left_out": "very large: only the first {{n}} passages are searched",
+    "original_gone": "the original is gone from the data folder; its text can still be searched"
   },
   "origin_of": {
     "paper": "paper",

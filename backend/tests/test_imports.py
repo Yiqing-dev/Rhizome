@@ -118,6 +118,43 @@ def test_resume_after_restart_and_interrupted(api, settings, session):
 
 # ---- cancel / resume, and importing without the model -------------------------------------------
 
+def test_an_import_that_ends_while_it_is_looked_at_is_not_called_interrupted(api, settings, session):
+    """The state is read in two steps, the batch and then its job. When both end in between, what the batch
+    says last counts; before, a cancelled import was shown (and stored) as interrupted."""
+    from rhizome.db.models import KV
+    from rhizome.db.session import session_scope
+    from rhizome.services import imports
+
+    batch = _upload(api, [("a.yaml", example("light-spatial-domains.yaml").encode())]).json()["batch"]
+    with session_scope() as s:
+        held = s.get(KV, imports._key(batch))  # read while it is queued
+        _run_all()
+        assert held.v["status"] == "queued" and imports.active(s)["status"] == "done"
+    assert api.get("/import/active").json()["active"]["status"] == "done"
+
+
+def test_a_cancel_that_had_to_wait_does_not_overwrite_how_it_ended(api, settings, session):
+    """The request waits for the file in hand to be written; by then the job has seen the wish and stopped."""
+    import threading
+    import time
+
+    from rhizome.db.session import session_scope
+    from rhizome.services import imports
+
+    batch = _upload(api, [("a.yaml", example("light-spatial-domains.yaml").encode())]).json()["batch"]
+    said = []
+    asks = threading.Thread(target=lambda: said.append(api.post(f"/import/{batch}/cancel").json()))
+    with session_scope() as s:
+        prog = imports._now(s, batch)  # the job, writing
+        asks.start()
+        time.sleep(0.5)
+        assert not said and batch in imports.CANCELLED
+        prog.update(status="cancelled", remaining=1)
+        imports._save(s, prog)
+    asks.join(20)
+    assert said[0]["status"] == "cancelled" and api.get("/import/active").json()["active"]["status"] == "cancelled"
+
+
 def test_cancel_before_start_then_resume(api, settings, session):
     from rhizome.services import imports
 

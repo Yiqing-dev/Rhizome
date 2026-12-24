@@ -188,3 +188,179 @@
 - 重读发现若是补充条件或相反结果，存为同一论断的又一处陈述，不改原来的说法。
 - 预览里的“库中有相近内容”只表示相似，不能证明已经提取完整，界面也这样写。
 - 关系的相似度门槛只在 12 对手写例子上测过；用 bge-m3 时的合适门槛还没有测量。
+
+## 阶段六（S6）：R12、规模、端到端与交付
+
+**结果**：`rhz bench-extraction` 可以在断网、无密钥的情况下，算出一种读法留下了多少内容，并指出每条丢失发生在哪一步。1000 篇编造论文的规模测试和 E01–E10 都已执行。测试中发现的问题已修好，见下。
+
+| 需求 | 主要文件 | 测试 |
+| --- | --- | --- |
+| R12 评估器 | `services/extraction_bench.py`，命令 `rhz bench-extraction`，`tests/fixtures/knowledge-bench/`（虚构），[knowledge-benchmark.zh.md](knowledge-benchmark.zh.md) | `test_extraction_bench`（B1–B3，30 项）；原 `rhz bench` 与 8 题（B4） |
+| 规模 | `tests/test_knowledge_scale.py` | 常规运行 24 篇；`RHIZOME_BENCH=1` 时 1000 篇 |
+| 端到端 | `tests/test_end_to_end.py` 等，见 E01–E10 | 见下表 |
+| 负例 | — | `test_api`（每个接口都要令牌）、`test_hpc`（快照拒绝全部写命令）、`test_observability`（日志、报错和诊断包不含密钥、原文与请求） |
+
+**测试中发现并修好的问题**
+
+- **大库里漏掉很具体的提问**（规模测试发现）。含有生僻词的那一段按词查找排第 1，但与按语义查找的名次合并后落到 50 名以外，没有进入重排，结果里看不到。17 个报告类问题只找到 10 个。现在每一路的前 3 名一定进入重排，17 个全部找到。
+- **撤销合并后，已学习的复习卡留在被并入的一侧**，另一侧又从头生成一张（E06 发现）。现在两边的卡片各自回到原来的条目，进度不丢。
+- 撤销合并后，卡片可能算到另一篇论文名下。现在只有论文自己写出的卡片才归它。
+- **取消导入后显示“导入完成”**（E10 发现，0.1.22 也有）。点取消时接口要等后台写完手里的文件，之后用等待前读到的旧状态覆盖了“已取消”，再被判为“中断”，而“中断”的标题又写成了“导入完成”。现在先拿到写锁再读状态，“中断”也有自己的标题。文件和已导入的内容没有受过影响。
+- 文件索引之后，原件被移走，论文页仍显示“打开原件”。现在写明原件已不在、文字仍可检索。
+- 重读预览会列出几乎不相关的“库中已有内容”。现在只列有依据或相关度达标的。
+
+**评估器的虚构演示**
+
+三篇编写的论文、五组编写的输出，只用来核对算法。它**不说明**哪种读法更好。
+
+| 路径 | 丢失的位置 | 评估器给出的结果 |
+| --- | --- | --- |
+| C 组没有读到 p02 的一条 | 阅读 | `not_read` |
+| C 组 p01 的限制条件没有写进导出 | 导出 | `context_lost` |
+| C 组 p03 的补充表是 `.xlsx` | 索引 | `unsupported`：原件已保存，但读不了 |
+| A 组没有 p03 | 不参加对比 | 标为未配对，不算满分也不算零分 |
+
+### E01–E10
+
+| ID | 执行方式 | 结果 |
+| --- | --- | --- |
+| E01 旧库升级 | `test_upgrade`；另用真实的 0.1.22 代码建库，再用本版打开 | 论文、决定、复习记录都在；不在磁盘上的报告列为 `missing`；升级过程没有任何对外连接，也没有创建阅读任务。升级前自动备份；0.1.22 拒绝打开新库且不改动它，用备份恢复后可用 |
+| E02 搜索限制条件里的词并打开 | 浏览器操作（本机，编写的样例）；`test_search`、`test_evidence_index` | 搜 `pseudotime`（只出现在限制条件里）：第 1、2 位是对应论断，写明论文、Fig. 3B、“相关”、限制条件原句，v1 样例还标出“逻辑跳跃”；打开条目页内容一致，刷新后不变 |
+| E03 先导入 YAML，再补报告和补充材料 | `test_end_to_end`，走 HTTP 接口 | 补之前能搜到结构化内容，补之后能搜到新增内容；原文件字节不变 |
+| E04 第一次阅读后杀掉进程 | `test_end_to_end`，真实子进程被强制结束后重启 | 已完成的阅读没有重发；两次阅读的请求互不包含对方内容；每条候选都有去向 |
+| E05 无分类的观察 | `test_end_to_end` | 在未分类列表和检索里都能找到；没有附加迁移目标或复习卡 |
+| E06 合并与撤销，重建两次 | `test_end_to_end`、`test_cards_and_attrs` | 两篇论文的条件没有互换；人工判断和已学习的卡片保持 |
+| E07 概念与潜在验证 | `test_end_to_end`、`test_concepts`、`test_relation_discovery` | 主题树不变；潜在验证标为“可用来检验”，不显示为已证实；可撤销 |
+| E08 预览与有限重读 | `test_reread`，S5 另在浏览器里走过 | 只发送勾选的段落；一条拒绝、一条采纳，都可追溯；旧摘要和结论未被替换 |
+| E09 默认快照与只读客户端 | `test_hpc`、`test_client_parity`、`test_storage_scale` | 资产与条件可检索；报告与 PDF 正文不在快照里；写入全部被拒 |
+| E10 界面 | 浏览器操作：中文 1280 与 390 像素、英文 390 像素深色；导入 60 个文件途中刷新、取消、继续、放弃；删掉一份已索引报告的原件 | 页面不超出屏宽，没有页面错误和失败请求；修好后（见上）取消显示“导入已取消”，剩余文件数正确，刷新后仍在；原件不在时写明；没有一直转圈的状态 |
+
+### 一千篇规模测试
+
+只说明吞吐、覆盖和恢复能力，**不涉及阅读质量**。论文、词语和问题都由程序生成，种子固定。
+
+环境：4 核 Intel Xeon 2.10 GHz、15 GB 内存、Linux、Python 3.11、SQLite 3.45.1；内置 `hashing-v1` + `lexical-v1` 模型，离线，单进程。
+
+| 项 | 结果 |
+| --- | --- |
+| 导入 | 1000 篇成功，2 份坏文件被拒，3 份重复被识别；另附 1000 份报告和 40 份表格 |
+| 文件去向 | 980 份可检索，20 份标为不在磁盘上，40 份 `.xlsx` 保存但不读；合计 1040，全部对得上 |
+| 索引 | 28,600 段，其中报告段落 19,600；来源没有丢失，3,000 条未分类的观察都在 |
+| 中途终止再继续 | 从断点接着做；最多重算当时那一批（64 段以内）；没有重复条目 |
+| 相同内容再索引 | 新的嵌入计算 0 次，条目不变 |
+| 只改一份报告 | 只有那一篇的记录变化，重算不超过 20 段 |
+| 跨论文关系查找 | 8,180 个来源全部检查过；待审问题不超过每次上限，其余保留 |
+| 更换嵌入模型 | 更换后拒绝用旧向量检索，重建后只用新向量 |
+| 重建两次 | 条目、来源和数量完全相同 |
+
+| 耗时 | 秒 |
+| --- | --- |
+| 导入 1000 篇 | 383 |
+| 首次索引（含一次中断） | 52 |
+| 再次索引，无变化 | 0.1 |
+| 全部重新读取，无变化 | 17 |
+| 改一份报告后索引 | 0.2 |
+| 关系查找，全库 | 49 |
+| 重建 | 113（第二次 227，当时机器在同时跑全部测试） |
+| 更换嵌入模型：重建 + 索引 | 126 + 36（部分时间同上） |
+
+| 占用 | 值 |
+| --- | --- |
+| 数据库（含索引与向量） | 358 MB，其中段落向量 59 MB |
+| 原始文件 | 15 MB |
+| 峰值内存 | 376 MB |
+
+| 100 个固定问题，前 5 条 | 旧路径（只看名称与定义） | 新路径（证据 + 报告） |
+| --- | --- | --- |
+| 限制条件里的词，英文 | 0 / 20 | 20 / 20 |
+| 限制条件里的词，中文 | 0 / 18 | 18 / 18 |
+| 观察 | 18 / 18 | 18 / 18 |
+| 数据集名称 | 27 / 27 | 27 / 27 |
+| 报告正文里的词 | 0 / 17 | 17 / 17 |
+| 冷启动耗时 p50 / p95 | 93 / 156 毫秒 | 565 / 1134 毫秒 |
+| 热启动耗时 p50 / p95 | 37 / 47 毫秒 | 144 / 422 毫秒 |
+
+命中率接近满分，是因为每个问题都用到了一个编造的、全库唯一的词；它证明通路完整，不代表真实提问的命中率。新路径更慢，因为要多查两类内容；冷启动指缓存全部清空，日常使用接近热启动。
+
+### 30 篇阅读质量试验
+
+**未执行。** 需要你选论文、做标注，并使用自己的 API 额度。做法见 [knowledge-benchmark.zh.md](knowledge-benchmark.zh.md)。在此之前，两路阅读、新提示词、概念归纳和关系判断的实际效果都是未知的，`dual` 不作为默认。
+
+## 交付记录
+
+状态只有两种说法：“工程已验证”指代码、测试和本机操作都通过；“真实效果待评估”指没有用真实模型和真实论文衡量过好坏。
+
+| 需求 | 状态 | 实际改动文件与入口 | 验收命令和结果 | 未覆盖范围与原因 |
+| --- | --- | --- | --- | --- |
+| R01 开放阅读 | 工程已验证，真实效果待评估 | `data/open-reading-v1*.md`、`inference/{contexts,reading_runs,reader}.py`；`rhz read --mode open`，设置页“阅读提示词” | `pytest test_open_reading.py test_reading_runs.py`，通过 | 没有请求过真实 Anthropic API；聊天里的独立阅读由用户自己开新对话，程序只能标为“未核实是否独立” |
+| R02 深度评审 v3 | 工程已验证，真实效果待评估 | `data/deep-review-v3*.md`、`inference/prompts.py`；`--mode deep` | `pytest test_review_v3.py`，通过 | 同上；默认仍是 v2 提示词 |
+| R03 比对核实 | 工程已验证，真实效果待评估 | `inference/reconcile.py`、`pipeline/supplement.py`、`services/review.py`；`--mode dual`，审核页 | `pytest test_reconcile.py`，通过 | 程序只核对位置和引文是否存在，是否支持结论由模型和人判断 |
+| R04 RXF v2 与观察 | 已验证 | `rxf/v2.py`、`rxf-spec/`；`rhz rxf schema/instructions --version 2` | `pytest test_rxf_v2.py`；发布的 Schema 与代码生成的一致 | 真实聊天能否稳定写出 v2，未测 |
+| R05 资产语境 | 已验证 | `pipeline/{materialize,evidence_index}.py`、`Statements.tsx` | `pytest test_asset_context.py`，通过 | — |
+| R06 触发问题 | 已验证 | `pipeline/evidence_index.py`、`decisions.set_questions` | `pytest test_retrieve_when.py`，通过 | 测试问题是编写的，不代表真实命中率 |
+| R07 证据检索 | 已验证 | `pipeline/evidence_index.py`、`services/{search,evidence_search}.py`，迁移 0006；`rhz search`、`rhz recall` | `pytest test_evidence_index.py test_search.py`；原 8 题 Hit@1 = 8/8，MRR 1.0；`pseudotime`、`time-resolved sampling` 可召回 | 只用内置轻量模型测过；中文问句查 v1 英文内容仍需下载多语言模型 |
+| R08 原文检索 | 已验证 | `pipeline/{pdf,chunking}.py`、`services/{documents,document_search}.py`；`rhz attach`、`rhz reindex` | `pytest test_document_*.py`；20 篇开放获取论文与出版社 XML 对照 | 扫描页只标明，不识别；`.xlsx`、`.docx` 只保存 |
+| R09 概念 | 工程已验证，真实效果待评估 | `services/concepts.py`，迁移 0008；`rhz discover --kind concepts`、审核页 | `pytest test_concepts.py`，通过 | 归纳是否有用需要真实资料库 |
+| R10 跨论文关系 | 工程已验证，真实效果待评估 | `services/relations.py`、`pipeline/relation_rules.py`；`rhz discover --kind relations`、每周综合 | `pytest test_relation_discovery.py`，通过 | 相似度门槛只在 12 对例子上测过；bge-m3 的门槛未测 |
+| R11 按需重读 | 工程已验证，真实效果待评估 | `services/rediscover.py`、`inference/reread.py`；`rhz rediscover`、`rhz reread` | `pytest test_rediscover.py test_reread.py`，通过 | 没有请求过真实模型 |
+| R12 评估 | 工程已验证；30 篇真实试验未执行 | `services/extraction_bench.py`；`rhz bench-extraction` | `pytest test_extraction_bench.py`；虚构演示退出码 0 | 试验需要用户的论文、标注和额度 |
+
+### 检查结果
+
+日期 2026-12-24，提交前的工作树，Linux 容器，没有密钥，除下载依赖外不联网。
+
+| 命令 | 结果 |
+| --- | --- |
+| `python -m pytest -q -rs backend/tests`，Python 3.11，依赖取当前最新版 | 780 通过，2 跳过 |
+| 同上，Python 3.11，按 `desktop/constraints.txt` 固定版本 | 780 通过，2 跳过 |
+| 同上，Python 3.10 | 779 通过，2 跳过；1 项计时测试未过，已修正，单独重跑通过（见下） |
+| `ruff check backend` | 通过 |
+| `check_i18n.py`、`check_spdx.py`、`check_version.py` | 通过；7 个文件的版本号都是 0.1.23 |
+| `pip-licenses … \| check_licenses.py pip`、`license-checker … \| check_licenses.py npm` | 通过；93 个和 14 个包 |
+| `npm ci`、`npm run typecheck`、`npm run build` | 通过 |
+| 规格 §10.1、§10.2 的全部 `rhz` 命令，临时资料库 | 退出码都是 0 |
+| 打包程序（PyInstaller，**Linux**） | 评估、v2 说明、导入、检索条件、报告、PDF 和服务启动都正常，资料目录含中文和空格 |
+| `mypy backend/rhizome/pipeline backend/rhizome/services`（仅供参考） | 276 条，涉及 44 个文件；0.1.22 为 165 条、30 个文件。检查的文件从 23 个增加到 37 个。多出的多为“值可能为空”和泛型不精确；逐条看过新增的提示，并核对了可疑处的代码，没有发现实际错误 |
+
+**计时测试**：`test_external_lookups_run_side_by_side` 原来量的是整次导入，机器忙时会超出界限。新版每次导入多约 25 毫秒（建立证据索引，80 篇实测：0.1.22 约 120–240 毫秒，本版约 140–250 毫秒），使它更容易超时。现在只量几次外部查询从开始到结束的时间，界限数值不变，对“并行”的要求没有放松。
+
+**没有在这里验证的**
+
+| 项 | 由哪里验证 |
+| --- | --- |
+| Windows 上的测试和固定版本依赖 | `.github/workflows/ci.yml` 的 `windows-latest` 任务，推送后运行 |
+| Windows 打包程序与安装程序 | `.github/workflows/release.yml`，推送新版本号后运行，通过才会发布 |
+| macOS | 没有对应的 CI 任务 |
+| PostgreSQL | 没有对应的 CI 任务，也没有本地实例；代码里保留了分支，未执行 |
+| 真实 Anthropic API | 只用本机的模拟接口测过请求格式、拒答、中断和计数 |
+| bge-m3 模型下的关系门槛与检索质量 | 需要下载 1 GB 以上的模型并用真实论文衡量 |
+
+### 与基线比较
+
+| 项 | 结果 |
+| --- | --- |
+| 新增失败 | 无 |
+| 已有失败 | 无（基线 388 通过、2 跳过） |
+| 跳过 | 2 项，与基线相同：`test_hpc` 一项需要不可写目录（以 root 运行时跳过）；`test_glue` 一项是需要 `RHIZOME_BENCH=1` 的耗时测试 |
+| 未验证的平台 | 见上表 |
+
+### 复跑
+
+```bash
+python -m pytest -q -rs backend/tests
+```
+
+```bash
+RHIZOME_BENCH=1 python -m pytest -q -s backend/tests/test_knowledge_scale.py
+```
+
+```bash
+rhz bench-extraction backend/tests/fixtures/knowledge-bench --out ./eval --offline
+```
+
+**与规格不同之处**
+
+- 评估目录直接使用各步的原始文件（`.open.md`、`.report.md`、`.comparison.json`、`.yaml`），`candidates.jsonl` 是可选补充。D 组由程序按 B、C 计算，不接受手工提供的结果。
+- 多了两个选项：`--sheet` 生成盲评表和抽查位置，`--add-run` 把一次已完成的阅读复制进评估目录。
+- 每组都在临时资料库里检索，用完即删；用户的资料库不会被打开。
+- 在本版之前撤销过的合并，卡片仍在原处，但不会再显示到另一篇论文名下。

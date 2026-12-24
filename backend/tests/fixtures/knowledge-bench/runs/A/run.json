@@ -1,0 +1,16 @@
+{
+ "model": "scripted",
+ "params": {
+  "effort": "high",
+  "max_tokens": 32000
+ },
+ "prompt_version": "deep-review-v2",
+ "inputs": {
+  "p01": [
+   "02191ae9a60a64a13aa98cc8bdd3ff22a6326b598e9257343bc1b4324b710cd7"
+  ],
+  "p02": [
+   "92c4d43f69194494dc36eadb54b366cda9e1db7eacf766765889f685d50d61df"
+  ]
+ }
+}

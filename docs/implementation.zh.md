@@ -668,8 +668,30 @@ SQLite 会从每个方法出发逐篇比对（4–6 秒），所以改为一次�
 `conflicts` 时两边都说；`rhz --json recall` 仍是列表。未做：判断计划本身的假设是否和库里的论断矛盾；"资料库问答"。
 测试在 `tests/test_recall.py`。
 
+## 知识层升级（2026-12-24，v0.1.23）
+
+分阶段实施、验收结果和与规格的偏差见 [knowledge-upgrade-status.zh.md](knowledge-upgrade-status.zh.md)，评估方法见
+[knowledge-benchmark.zh.md](knowledge-benchmark.zh.md)。这里只列代码位置。
+
+| 能力 | 代码位置 |
+| --- | --- |
+| 证据与原文索引（可重建，分段运行，模型未变的向量不重算） | `pipeline/{evidence_index,chunking,pdf}.py`，表 `document_chunk`、`chunk_embedding`、`document_source`、`document_link` |
+| 三路合并检索与命中片段 | `services/{search,evidence_search,document_search}.py` |
+| 论文附带的文件：归属、状态、重新读取 | `services/documents.py`，`rhz attach`、`rhz reindex` |
+| RXF v2 与 v1 并存 | `rxf/{v2,schema,loader,guide,repair}.py`，`rxf-spec/schema/rxf-v2.schema.json` |
+| 四种阅读方式，可续跑，按步存结果 | `inference/{reading_runs,reader,contexts,reconcile}.py`，`services/readings.py`，表 `reading_run`、`reading_stage` |
+| 提示词（随包发布，带版本号） | `data/open-reading-v1*.md`、`deep-review-v3*.md`、`reconcile-v1.md`、`relation-review-v1.md`、`reread-v1.md` |
+| 概念、跨论文关系、扫描进度 | `services/{concepts,relations,discovery_state}.py`，`pipeline/relation_rules.py` |
+| 按需重读：本机预览与发送分开 | `services/rediscover.py`，`inference/reread.py` |
+| 评估与规模测试 | `services/extraction_bench.py`，`tests/test_extraction_bench.py`，`tests/test_knowledge_scale.py` |
+
+迁移 0006（索引与文件）、0007（阅读记录）、0008（扫描进度）只加表，不改动已有内容。升级前自动备份。
+
+同时修正：撤销一次合并后，两边的复习卡会各自回到原来的条目，学习进度不丢；以前卡片会留在被并入的一侧。
+
 ## 还需要你来做的（M0）
 
+- 做一次 30 篇论文的阅读对比（[步骤](knowledge-benchmark.zh.md)），再决定要不要把 `dual` 设为默认。
 - 导出指令已按设计文档 10-04 版定稿（见上一节）；用一段时间后若再出现校验失败，把错误报告贴回来改规则。
 - 预注册 benchmark 问题和门槛：按 `rhz bench` 的格式写 `questions.yaml`，放在仓库之外（含个人数据）。
 - 准备 G3 标注集（约 100 对实体、50 对论断），用来校准规范化阈值和 NLI。

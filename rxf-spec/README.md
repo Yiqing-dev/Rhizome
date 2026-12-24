@@ -75,6 +75,11 @@ kind and the value found.
 `review_cards` left out or empty means that this export brings no cards. None are made up for it; the app offers
 to add them. Version 1 files keep their template cards.
 
+Which version to use: version 1 if a chat already writes it well; version 2 when you want to keep things that have no
+topic yet, or questions the paper can answer later. A library holds both side by side, and a second export of a paper
+in the other version replaces the first like any re-export. For an independent reading in a chat, use Settings →
+*Reading prompts for a chat*; its answer is Markdown and is stored beside the export (`paper.open.md`), not as RXF.
+
 ## Changelog
 
 - **v2** (2026-12-24) — observations, questions, origins per field, context of assets, checked references.

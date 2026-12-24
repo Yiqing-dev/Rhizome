@@ -95,6 +95,7 @@ def test_retrieval_regression_set(library, session):
     spec = (Path(__file__).parent / "fixtures" / "bench-synthetic.yaml").read_text("utf-8")
     res = run(session, spec)
     assert res["passed"] and not res["missed"], res
+    assert res["metrics"]["hit_at_1"] == res["metrics"]["mrr"] == 1.0  # as before the evidence index
     from rhizome.services.bench import BenchSpecError
 
     with pytest.raises(BenchSpecError):

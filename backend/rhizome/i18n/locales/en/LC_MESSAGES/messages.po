@@ -22,6 +22,21 @@ msgstr "Looked at {scanned} sources: {queued} questions added to the review queu
 msgid "cli.index_partial"
 msgstr "The index is not complete yet, so something may be missing: the app finishes it in the background, or run rhz reindex."
 
+msgid "cli.kbench_bad"
+msgstr "This folder cannot be scored: {problem}"
+
+msgid "cli.kbench_done"
+msgstr "Written to {path}"
+
+msgid "cli.kbench_out"
+msgstr "Say where the results go."
+
+msgid "cli.kbench_paper"
+msgstr "Say which paper of manifest.yaml this reading is of."
+
+msgid "cli.kbench_sheet"
+msgstr "{to_judge} outputs to judge and {spot_checks} spot checks written to {path}. Fill in judgements.todo.jsonl without looking at blind-key.json, then put both into the folder as judgements.jsonl and blind-key.json."
+
 msgid "cli.logic_jump"
 msgstr "logic jump"
 
@@ -144,6 +159,132 @@ msgstr "The file is too large."
 
 msgid "doc.unreadable"
 msgstr "The file is damaged or cannot be read."
+
+msgid "kbench.all_papers"
+msgstr "Every group on the papers it read"
+
+msgid "kbench.by_kind"
+msgstr "Questions"
+
+msgid "kbench.cost.calls"
+msgstr "Requests"
+
+msgid "kbench.cost.input"
+msgstr "Input tokens"
+
+msgid "kbench.cost.money"
+msgstr "Cost"
+
+msgid "kbench.cost.output"
+msgstr "Output tokens"
+
+msgid "kbench.cost.per_useful_item"
+msgstr "Cost per useful finding"
+
+msgid "kbench.cost.review_minutes"
+msgstr "Minutes of checking"
+
+msgid "kbench.cost.useful_per_1k_output"
+msgstr "Useful findings per 1,000 output tokens"
+
+msgid "kbench.gate"
+msgstr "Bars"
+
+msgid "kbench.kind.constructed"
+msgstr "Questions built from the item itself, items found in the first five"
+
+msgid "kbench.kind.held_out"
+msgstr "Held-out questions, items found in the first five"
+
+msgid "kbench.losses"
+msgstr "Where items were lost"
+
+msgid "kbench.metric.boundary_recall_at_5"
+msgstr "Limits shown with the right place in the first five"
+
+msgid "kbench.metric.context_preservation"
+msgstr "Conditions kept"
+
+msgid "kbench.metric.cross_domain_transfer"
+msgstr "Useful elsewhere, with conditions"
+
+msgid "kbench.metric.evidence_accuracy"
+msgstr "Place right and supported by it"
+
+msgid "kbench.metric.export_retention"
+msgstr "Worthwhile findings still in the export"
+
+msgid "kbench.metric.extraction_recall"
+msgstr "Marked items found, with support"
+
+msgid "kbench.metric.hit_at_5"
+msgstr "Questions with any item in the first five"
+
+msgid "kbench.metric.novel_discovery"
+msgstr "New to the reader, outside the usual categories"
+
+msgid "kbench.metric.recall_at_5"
+msgstr "Items found in the first five results"
+
+msgid "kbench.metric.useful_precision"
+msgstr "Useful and supported, of those judged"
+
+msgid "kbench.missed"
+msgstr "missed"
+
+msgid "kbench.models"
+msgstr "Search used {embedder} and {reranker}, in a library of its own."
+
+msgid "kbench.no_losses"
+msgstr "Nothing was lost."
+
+msgid "kbench.not_paired"
+msgstr "{paper} is left out of the comparison: no output from {groups}."
+
+msgid "kbench.null_note"
+msgstr "–: nothing to divide by, the reason is in metrics.json. In brackets: numerator / denominator."
+
+msgid "kbench.only_here"
+msgstr "Useful findings only this group has"
+
+msgid "kbench.paired"
+msgstr "Compared on the same {n} papers"
+
+msgid "kbench.passed"
+msgstr "met"
+
+msgid "kbench.real"
+msgstr "Only what was marked and judged is measured. Knowledge nobody marked is not counted here, so this is not the true recall of everything in the papers."
+
+msgid "kbench.size"
+msgstr "{papers} papers, {gold} items marked beforehand, {judged} outputs judged."
+
+msgid "kbench.spot"
+msgstr "Spot checks: {judged} of {drawn} passages looked at, {missed_something} held something all groups had passed over."
+
+msgid "kbench.step.comparison"
+msgstr "comparison"
+
+msgid "kbench.step.export"
+msgstr "export"
+
+msgid "kbench.step.index"
+msgstr "saved but not searchable"
+
+msgid "kbench.step.reading"
+msgstr "reading"
+
+msgid "kbench.step.search"
+msgstr "search"
+
+msgid "kbench.synthetic"
+msgstr "**Made-up papers and scripted outputs.** This shows that the arithmetic and the steps work. It says nothing about whether any prompt or model is better."
+
+msgid "kbench.title"
+msgstr "What readings keep, and where the rest is lost"
+
+msgid "kbench.unjudged"
+msgstr "Findings not judged yet"
 
 msgid "plan.bad_limit"
 msgstr "These limits are not possible."

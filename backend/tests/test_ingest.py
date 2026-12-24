@@ -256,11 +256,10 @@ def test_external_lookups_run_side_by_side(settings, session, monkeypatch):
     monkeypatch.setattr(ing, "check_repo", slow("verified"))
     monkeypatch.setattr(ing, "taxonomy_lookup", slow(("3702", "verified")))
     monkeypatch.setattr(openalex, "fetch", slow((None, "not_found")))
-    t0 = time.monotonic()
     r = ingest_text(session, example("deep-with-ids.yaml"), "ids.yaml")
-    took = time.monotonic() - t0
+    took = max(end for _, end in spans) - min(start for start, _ in spans)  # the lookups, not what the import does besides
     assert r.ok and len(seen) >= 3 and len(threads) > 1
-    # at least two lookups were in flight at the same time, and the whole thing took less than
+    # at least two lookups were in flight at the same time, and all of them together took less than
     # their sum (a loose bound: Windows runners sleep in coarse ticks)
     overlaps = [(x, y) for x in spans for y in spans if x is not y and x[0] < y[1] and y[0] < x[1]]
     assert overlaps and took < 0.25 * len(seen) - 0.1, (took, len(seen), spans)

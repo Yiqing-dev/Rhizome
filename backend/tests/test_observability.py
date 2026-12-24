@@ -56,6 +56,59 @@ def test_unhandled_errors_are_logged_with_an_id(settings, monkeypatch, caplog):
     assert any(r.json()["request_id"] in m and "/stats" in m for m in caplog.messages)
 
 
+def test_a_reading_that_goes_wrong_tells_no_secrets(settings, session, monkeypatch, tmp_path):
+    """Neither the log, nor what the interfaces answer, nor the diagnosis package has the key, the file or the request."""
+    import base64
+    import zipfile
+
+    import pytest
+
+    pytest.importorskip("anthropic")
+    from typer.testing import CliRunner
+
+    from reading_fakes import IDENT, Client, pdf, use
+    from rhizome import jobs, logging_setup
+    from rhizome.api.app import create_app
+    from rhizome.cli import app as cli
+
+    session.commit()
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-not-a-real-key-0123456789")
+    root = logging.getLogger()
+    monkeypatch.setattr(root, "handlers", [h for h in root.handlers if not getattr(h, "_rhizome", False)])
+    monkeypatch.setenv("RHIZOME_LOG_LEVEL", "debug")
+    logging_setup.setup_logging(settings, role="app")
+    paper = pdf([["Velocity from snapshots", "A wallabine sentence of the paper."]])
+    app = create_app(settings, start_worker=False)
+    api = TestClient(app, headers={"Authorization": f"Bearer {app.state.token}"})
+    said = []
+    try:
+        for answers in ({"identify": [IDENT], "review": [RuntimeError("connection lost")]},
+                        {"identify": [IDENT], "review": [("max_tokens", "A quollish draft of the review.")]},
+                        {"identify": [IDENT], "review": ["A quollish review."], "export": ["rxf_version: 1\nnonsense: wombatish"] * 4}):
+            use(monkeypatch, Client(answers))
+            r = api.post("/read", files=[("files", ("p.pdf", paper, "application/pdf"))], data={"mode": "legacy", "force": "true"})
+            assert r.status_code == 200, r.text
+            job = r.json()["jobs"][0]["id"]
+            jobs.run_job(job)
+            said += [r.text, api.get("/read/jobs").text, api.get("/jobs").text]
+        said.append(api.post("/read", files=[("files", ("p.pdf", b"not a pdf wallabine", "application/pdf"))]).text)
+        for h in root.handlers:
+            h.flush()
+        log = "".join(p.read_text("utf-8") for p in settings.logs_dir.glob("*.log*"))
+        assert "read_paper" in log or "reading" in log.lower()
+        out = tmp_path / "diag.zip"
+        assert CliRunner().invoke(cli, ["--data-dir", str(settings.data_dir), "diag", "-o", str(out)]).exit_code == 0
+        with zipfile.ZipFile(out) as z:
+            said += [log, *(z.read(n).decode("utf-8", "replace") for n in z.namelist())]
+    finally:
+        for h in [h for h in root.handlers if getattr(h, "_rhizome", False)]:
+            root.removeHandler(h)
+            h.close()
+    for text in said:
+        for secret in ("sk-ant-not", base64.b64encode(paper).decode()[:60], "wallabine", "quollish"):
+            assert secret not in text, (secret, text[max(0, text.find(secret) - 200):][:400])
+
+
 def test_inbox_status_lists_waiting_and_unrecognised_files(settings):
     from rhizome import inbox
 

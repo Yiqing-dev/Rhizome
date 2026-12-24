@@ -1,0 +1,72 @@
+{
+ "version": 1,
+ "groups": [
+  {
+   "group_id": "g001",
+   "inputs": [
+    "deep:001"
+   ],
+   "verdict": "kept",
+   "statement": "In pseudotime, accessibility changes stand before expression changes; there was no time-resolved sampling.",
+   "source_refs": [
+    {
+     "doc": "main",
+     "locator": "Fig. 3B",
+     "quote": null
+    }
+   ],
+   "basis": "",
+   "outputs": [
+    {
+     "path": "claims",
+     "id": "c1"
+    }
+   ]
+  },
+  {
+   "group_id": "g002",
+   "inputs": [
+    "open:001",
+    "deep:002"
+   ],
+   "verdict": "merged",
+   "statement": "Every position has an independent reference readout.",
+   "source_refs": [
+    {
+     "doc": "main",
+     "locator": "Methods, Sampling",
+     "quote": null
+    }
+   ],
+   "basis": "",
+   "outputs": [
+    {
+     "path": "assets.datasets",
+     "id": "d1"
+    }
+   ]
+  },
+  {
+   "group_id": "g003",
+   "inputs": [
+    "open:002"
+   ],
+   "verdict": "kept",
+   "statement": "Plates were kept in the dark for one night before reading.",
+   "source_refs": [
+    {
+     "doc": "main",
+     "locator": "Methods, Storage",
+     "quote": null
+    }
+   ],
+   "basis": "",
+   "outputs": [
+    {
+     "path": "observations",
+     "id": "o1"
+    }
+   ]
+  }
+ ]
+}

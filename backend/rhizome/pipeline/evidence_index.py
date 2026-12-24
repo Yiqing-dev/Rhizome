@@ -389,6 +389,8 @@ def _card_records(g: Graph, keys: Iterable[str]) -> list[Record]:
         body, spans = _compose([("question", c.q), ("answer", c.a)])
         if not mine or not body:
             continue  # your own idea with no paper behind it: found by its text already
+        if c.origin == "rxf" and ex_n is None:
+            continue  # the paper that wrote it is withdrawn: no other paper says it
         path = f"review_cards[{ex_n[1]}]" if ex_n else "review_card"
         out.append(Record(
             chunk_key=make_key("card", c.id), work_key=ex_n[0].work_key if ex_n else mine[0], source_kind="card", item_path=path,

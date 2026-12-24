@@ -30,6 +30,30 @@ def test_auth_required(settings):
     assert c.get("/stats", headers={"Authorization": "Bearer wrong"}).status_code == 401
 
 
+def test_nothing_but_health_answers_without_the_token(settings, session):
+    """Every route there is, new ones too: refused before its arguments are looked at, and nothing is queued."""
+    import re
+
+    from sqlalchemy import func, select
+
+    from rhizome.api.app import create_app
+    from rhizome.db.models import HumanDecision, Job, RawObject
+
+    session.commit()
+    app = create_app(settings, start_worker=False)
+    c = TestClient(app, raise_server_exceptions=False)
+    asked = 0
+    for path, methods in app.openapi()["paths"].items():
+        for method in methods:
+            if path == "/health":
+                continue
+            r = c.request(method.upper(), re.sub(r"\{[^}]+\}", "1", path), json={} if method != "get" else None)
+            assert r.status_code == 401, (method, path, r.status_code)
+            asked += 1
+    assert asked >= 76
+    assert [session.scalar(select(func.count()).select_from(m)) for m in (Job, HumanDecision, RawObject)] == [0, 0, 0]
+
+
 def test_ingest_search_card_flow(api):
     r = api.post("/ingest", json={"text": example("deep-grn-atlas.yaml"), "filename": "a.yaml"})
     assert r.status_code == 200, r.text

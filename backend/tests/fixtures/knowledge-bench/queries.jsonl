@@ -1,0 +1,5 @@
+{"record": "query", "paper_id": "p01", "query_id": "q01", "target_item": "g1", "text": "What direct timing information is there for accessibility and expression changes?", "expect_locator": "Fig. 3B", "kind": "held_out", "boundary": true}
+{"record": "query", "paper_id": "p01", "query_id": "q02", "target_item": "g2", "text": "independent reference readout at each position", "kind": "constructed"}
+{"record": "query", "paper_id": "p02", "query_id": "q03", "target_items": ["g1", "g2"], "text": "Where in the tray do the edge and the border behave differently?", "kind": "held_out"}
+{"record": "query", "paper_id": "p03", "query_id": "q04", "target_item": "g1", "text": "Does the buffer swap remove the batch effect at every temperature?", "expect_locator": "Fig. 1", "kind": "held_out", "boundary": true}
+{"record": "query", "paper_id": "p03", "query_id": "q05", "target_item": "g2", "text": "lot numbers of each batch", "kind": "constructed"}

@@ -64,6 +64,47 @@ def test_card_history_survives_merge_and_rebuild(library, session):
     assert len(kept) == 1 and kept[0].introduced_at is not None
 
 
+def _reviews(session, card):
+    return [r.rating for r in session.execute(select(ReviewLog).where(ReviewLog.card_id == card.id).order_by(ReviewLog.id)).scalars()]
+
+
+def test_cards_part_again_when_a_merge_is_taken_back(library, session):
+    """Two assets with a card of the same wording and one card only the second has. While they are one
+    asset they share a schedule; apart again, each has the reviews and the schedule it came with."""
+    from rhizome.pipeline.materialize import upsert_card
+    from rhizome.services.cards import grade
+
+    g = Graph(session)
+    a, b = g.by_key("topic:spatial domain detection"), g.by_key("topic:grn inference")
+    for e in (a, b):
+        upsert_card(g, e.key, "What does it need?", f"A graph for {e.key}", "rxf")
+    upsert_card(g, b.key, "Who used it?", "Two papers", "rxf")
+    mine = {(c.entity_key, c.q): c.id for c in _cards(session) if c.q in ("What does it need?", "Who used it?")}
+    needs_a, needs_b, who = mine[a.key, "What does it need?"], mine[b.key, "What does it need?"], mine[b.key, "Who used it?"]
+    grade(session, needs_a, 4)
+    for r in (3, 3, 1):
+        grade(session, needs_b, r)
+    grade(session, who, 3)
+    was = {c.id: (c.entity_key, c.due, c.state, c.a) for c in _cards(session)}
+    d = decisions.record(g, "merge", {"from": b.key, "into": a.key})
+    session.commit()
+    for _ in range(2):
+        rebuild(session, backup=False)
+        one = {c.q: c for c in _cards(session, a.key) if c.q in ("What does it need?", "Who used it?")}
+        assert len(one) == 2 and not _cards(session, b.key)
+        assert sorted(_reviews(session, one["What does it need?"])) == [1, 3, 3, 4] and one["What does it need?"].due == was[needs_b][1]  # the one reviewed more
+    grade(session, one["Who used it?"].id, 4)  # reviewed while they were one: that is not forgotten
+    later = one["Who used it?"].due
+    decisions.revoke(g, d.id)
+    for _ in range(2):
+        rebuild(session, backup=False)
+        now = {c.id: c for c in _cards(session)}
+        assert {k: (now[k].entity_key, now[k].due, now[k].state, now[k].a) for k in (needs_a, needs_b)} == {k: was[k] for k in (needs_a, needs_b)}
+        assert _reviews(session, now[needs_a]) == [4] and _reviews(session, now[needs_b]) == [3, 3, 1]
+        assert (now[who].entity_key, now[who].due) == (b.key, later) and _reviews(session, now[who]) == [3, 4]
+        assert set(now) == set(was)  # none left behind under the other one
+
+
 def test_generated_cards_follow_the_language_instead_of_duplicating(library, session, settings):
     from rhizome.config import set_settings
 

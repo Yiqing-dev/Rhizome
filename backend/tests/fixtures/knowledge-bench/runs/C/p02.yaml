@@ -1,0 +1,9 @@
+rxf_version: 2
+paper:
+  title: "Uneven settling in shallow trays (made up)"
+  year: 2026
+observations:
+  - id: o1
+    text: "Grains settle faster along the northern edge of the tray."
+    context: "Trays tilted by two degrees; no level tray showed it."
+    evidence: "Fig. 2, inset"

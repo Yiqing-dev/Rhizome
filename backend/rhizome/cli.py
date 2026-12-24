@@ -992,6 +992,48 @@ def bench(spec: Path, k: int = 10) -> None:
     raise typer.Exit(0 if res["passed"] else 1)
 
 
+@app.command("bench-extraction")
+def bench_extraction(folder: Path = typer.Argument(..., exists=True, file_okay=False, help="manifest.yaml, gold.jsonl, queries.jsonl, judgements.jsonl, runs/"),
+                     out: Optional[Path] = typer.Option(None, "--out", "-o", help="Where metrics.json, per-paper.tsv, losses.jsonl and summary.md go"),
+                     offline: bool = typer.Option(False, "--offline", help="Forbid every network request (scoring needs none)"),
+                     sheet: bool = typer.Option(False, "--sheet", help="Write what is still to be judged, shuffled and without its origin, instead of scoring"),
+                     add_run: Optional[str] = typer.Option(None, "--add-run", help="Copy the outputs of a finished reading into the folder (the number rhz read printed)"),
+                     paper: Optional[str] = typer.Option(None, help="With --add-run: the paper's id in manifest.yaml")) -> None:
+    """Score what readings of a paper keep and where the rest is lost, on finished outputs; nothing is
+    read again and your library is not touched. Exit code 1: a bar in manifest.yaml was missed; 2: the
+    folder cannot be scored."""
+    from .config import set_overrides
+    from .services import extraction_bench as kb
+
+    if offline:
+        set_overrides(offline=True)
+    try:
+        if add_run:
+            if not paper:
+                raise typer.BadParameter(_("cli.kbench_paper"), param_hint="--paper")
+            with _local_session() as s:
+                files = kb.add_run(s, add_run, folder, paper)
+            if not _out({"written": files}):
+                typer.echo("\n".join(files))
+            return
+        if out is None:
+            raise typer.BadParameter(_("cli.kbench_out"), param_hint="--out")
+        if sheet:
+            n = kb.write_sheet(folder, out)
+            if not _out(n):
+                typer.echo(_("cli.kbench_sheet", path=out, **n))
+            return
+        res = kb.run(folder)
+        kb.write(res, out)
+    except kb.BenchError as e:
+        typer.echo(_("cli.kbench_bad", problem=e), err=True)
+        raise typer.Exit(2) from e
+    if not _out({k: res[k] for k in ("synthetic", "groups", "paired", "gate", "passed", "losses")}):
+        typer.echo((out / "summary.md").read_text("utf-8"))
+        typer.echo(_("cli.kbench_done", path=out))
+    raise typer.Exit(0 if res["passed"] else 1)
+
+
 @app.command()
 def vocab(output: Path = typer.Option(Path("rhizome-vocab.yaml"), "-o"),
           candidates: bool = typer.Option(True, help="Include candidate topics that at least one paper is on")) -> None:
@@ -1339,7 +1381,7 @@ def read_cmd(pdfs: Optional[list[Path]] = typer.Argument(None, help="PDF files")
         else:
             typer.secho(f"   {out['status']}: {out.get('error_code') or out.get('error')}", fg="red", err=True)
             typer.echo(f"   go on with: rhz read --resume {job_id}", err=True)
-        typer.echo(f"   {u.get('calls', 0)} requests, tokens: {u.get('input', 0)} in / {u.get('output', 0)} out / {u.get('cache_read', 0)} cached")
+        typer.echo(f"   reading {job_id}: {u.get('calls', 0)} requests, tokens: {u.get('input', 0)} in / {u.get('output', 0)} out / {u.get('cache_read', 0)} cached")
     if failed:
         raise typer.Exit(1)
 

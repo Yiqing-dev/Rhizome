@@ -33,7 +33,7 @@ META_KEY = "snapshot_meta"
 STALE_AFTER = timedelta(days=7)
 # Never in a snapshot: what only the app needs, and what may hold a file's text or a path here.
 LEFT_OUT = ("vector_cache", "access_log", "job", "reading_run", "reading_stage", "discovery_state")
-LEFT_OUT_KV = ("job:%", "import:%", "wanted_models", "chunk_version")
+LEFT_OUT_KV = ("job:%", "import:%", "wanted_models", "chunk_version", "cards_%")
 LEFT_OUT_REVIEW = ("evidence_review", "reread")  # they quote what a reading wrote down
 
 

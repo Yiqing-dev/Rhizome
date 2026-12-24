@@ -1,0 +1,26 @@
+{
+ "p01": {
+  "calls": 2,
+  "input": 12000,
+  "output": 1500,
+  "cache_read": 0,
+  "cache_write": 0,
+  "review_minutes": 4
+ },
+ "p02": {
+  "calls": 2,
+  "input": 11000,
+  "output": 1600,
+  "cache_read": 0,
+  "cache_write": 0,
+  "review_minutes": 4
+ },
+ "p03": {
+  "calls": 2,
+  "input": 10000,
+  "output": 1300,
+  "cache_read": 0,
+  "cache_write": 0,
+  "review_minutes": 3
+ }
+}

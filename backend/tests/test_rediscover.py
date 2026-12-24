@@ -57,6 +57,7 @@ def test_a_fact_only_in_the_supplement_is_found_and_nothing_changes(lib, session
     assert len(x["source_sha"]) == 64 and x["estimated_tokens"] > 5 and x["reason"]["by"] == "words" and "wallabine" in x["reason"]["terms"]
     assert w["known_entries"] == 1 and w["estimated_tokens"] >= x["estimated_tokens"] + rediscover.OVERHEAD
     known = next(k for k in p["known"] if k["name"] == CLAIM)
+    assert not rediscover.plan(session, "zoological museum opening hours")["known"]  # the nearest of a few entries is not "known about it"
     assert known["type"] == "claim" and known["sources"][0]["title"] == "Wallabine in quolls"
     (clue,) = [r for r in p["reports"] if r["work_key"] == lib["one"].key][:1]
     assert "Figure 2" in clue["places"] and clue["chunk_key"] not in {y["chunk_key"] for v in p["papers"] for y in v["passages"]}  # a pointer only

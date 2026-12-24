@@ -1,0 +1,50 @@
+{
+ "version": 1,
+ "groups": [
+  {
+   "group_id": "g001",
+   "inputs": [
+    "deep:001"
+   ],
+   "verdict": "kept",
+   "statement": "The batch effect disappears after the buffer swap, at 4 degrees only.",
+   "source_refs": [
+    {
+     "doc": "main",
+     "locator": "Fig. 1",
+     "quote": null
+    }
+   ],
+   "basis": "",
+   "outputs": [
+    {
+     "path": "claims",
+     "id": "c1"
+    }
+   ]
+  },
+  {
+   "group_id": "g002",
+   "inputs": [
+    "open:001",
+    "deep:002"
+   ],
+   "verdict": "merged",
+   "statement": "Lot numbers are given for each batch.",
+   "source_refs": [
+    {
+     "doc": "main",
+     "locator": "Table S4",
+     "quote": null
+    }
+   ],
+   "basis": "",
+   "outputs": [
+    {
+     "path": "assets.datasets",
+     "id": "d1"
+    }
+   ]
+  }
+ ]
+}

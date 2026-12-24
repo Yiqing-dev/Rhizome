@@ -132,6 +132,16 @@ def dispose_all() -> None:
         e.dispose()
 
 
+def forget(settings: Settings) -> None:
+    """Close one library (a throw-away one, before its folder goes)."""
+    with _registry_lock:
+        gone = [e for ro in (False, True) if (e := _engines.pop(f"{settings.db_url}|ro={ro}", None)) is not None]
+        for ro in (False, True):
+            _makers.pop(f"{settings.db_url}|ro={ro}", None)
+    for e in gone:
+        e.dispose()
+
+
 @contextmanager
 def session_scope(settings: Settings | None = None, read_only: bool = False) -> Iterator[Session]:
     settings = settings or get_settings()

@@ -1,0 +1,9 @@
+rxf_version: 2
+paper:
+  title: "Two readouts along a toy trajectory (made up)"
+  year: 2026
+claims:
+  - id: c1
+    text: "Accessibility changes come before expression changes."
+    evidence_type: correlational
+    evidence: "Fig. 3B"

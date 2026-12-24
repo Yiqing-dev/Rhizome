@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import func, select, update
@@ -522,6 +523,8 @@ def rekey_card(s, card: ReviewCard, entity_key: str) -> ReviewCard:
     if new_id == card.id and card.entity_key == entity_key:
         return card
     target = s.get(ReviewCard, new_id)
+    if card.entity_key != entity_key:
+        _remember_move(s, card, new_id, target)
     if target is not None and target is not card:
         merge_cards(s, target, card)
         return target
@@ -536,6 +539,75 @@ def rekey_card(s, card: ReviewCard, entity_key: str) -> ReviewCard:
     return clone
 
 
+MOVED_CARDS = "cards_moved"  # KV: id a card had before a merge -> what it was then, for when the merge is taken back
+_LEARNED = ("state", "due", "introduced_at", "suspended")
+
+
+def _learned(card: ReviewCard) -> dict[str, Any]:
+    return {k: v.isoformat() if isinstance(v := getattr(card, k), datetime) else v for k in _LEARNED}
+
+
+def _set_learned(card: ReviewCard, was: dict[str, Any]) -> None:
+    for k in _LEARNED:
+        setattr(card, k, datetime.fromisoformat(was[k]) if k in ("due", "introduced_at") and was[k] else was[k])
+
+
+def _remember_move(s, card: ReviewCard, new_id: str, target: ReviewCard | None) -> None:
+    """A rebuild writes the cards of a merged asset anew and moves them again: only the first move, or one
+    of a card with a history, says something."""
+    from ..db.models import ReviewLog
+
+    row = s.get(KV, MOVED_CARDS)
+    moved = dict(row.v or {}) if row is not None else {}
+    logs = list(s.execute(select(ReviewLog.id).where(ReviewLog.card_id == card.id)).scalars())
+    if card.id in moved and not logs:
+        return
+    moved[card.id] = {"key": card.entity_key, "q": card.q, "a": card.a, "origin": card.origin, "priority": card.priority or 0, "to": new_id,
+                      "logs": logs, "last_log": s.scalar(select(func.max(ReviewLog.id))) or 0, "was": _learned(card), "there": _learned(target) if target is not None else None}
+    if row is None:
+        s.add(KV(k=MOVED_CARDS, v=moved))
+    else:
+        row.v = moved
+    s.flush()
+
+
+def _undo_moves(g: Graph, live: set[str]) -> int:
+    """Cards of assets that are apart again after a merge was taken back: each goes home with its own
+    reviews and its own schedule, and does not stay behind under the other asset."""
+    from ..db.models import ReviewLog
+
+    s = g.s
+    row = s.get(KV, MOVED_CARDS)
+    if row is None or not row.v:
+        return 0
+    left = dict(row.v)
+    back = 0
+    for old, m in row.v.items():
+        if m["key"] not in live or g.resolve_key(m["key"]) != m["key"]:
+            continue
+        del left[old]
+        there = s.get(ReviewCard, m["to"])
+        home = s.get(ReviewCard, old)
+        if home is None:
+            home = ReviewCard(id=old, entity_key=m["key"], q=m["q"], a=m["a"], origin=m["origin"], priority=m["priority"])
+            s.add(home)
+            s.flush()
+        if _history(s, home):  # reviewed since under its own name: that counts
+            continue
+        alone = m["there"] is None and there is not None  # it had no counterpart there: all of it moves back
+        since = there is not None and s.scalar(select(func.count()).select_from(ReviewLog).where(ReviewLog.card_id == there.id, ReviewLog.id > m["last_log"]))
+        _set_learned(home, _learned(there) if alone else m["was"])
+        s.execute(update(ReviewLog).where(ReviewLog.card_id == there.id if alone else ReviewLog.id.in_(m["logs"])).values(card_id=old))
+        if alone:
+            s.delete(there)
+        elif there is not None and not since and _learned(there) == m["was"]:  # it had taken over this one's schedule
+            _set_learned(there, m["there"])
+        back += 1
+    row.v = left
+    s.flush()
+    return back
+
+
 ORPHANED_CARDS = "cards_orphaned"  # KV: ids of the cards suspended because their entity was gone
 
 
@@ -548,7 +620,7 @@ def reconcile_cards(g: Graph) -> dict[str, int]:
 
     s = g.s
     live = set(s.execute(select(Entity.key)).scalars())
-    out = {"rekeyed": 0, "merged": 0, "suspended": 0}
+    out = {"rekeyed": _undo_moves(g, live), "merged": 0, "suspended": 0}
     by_q: dict[str, ReviewCard] = {}
     row = s.get(KV, ORPHANED_CARDS)
     waiting = set(row.v or []) if row is not None else set()

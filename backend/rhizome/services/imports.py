@@ -52,6 +52,17 @@ def progress(s: Session, batch: str) -> dict[str, Any] | None:
     return dict(row.v) if row is not None and isinstance(row.v, dict) else None
 
 
+def _now(s: Session, batch: str) -> dict[str, Any] | None:
+    """The progress as it is, to be changed: the row is written first, so nobody else can write it until this
+    session commits. The request that cancels waits for the file in hand; with what it had read before, it
+    would put "running" over the "cancelled" that the job wrote in the meantime."""
+    from sqlalchemy import update
+
+    s.execute(update(KV).where(KV.k == _key(batch)).values(k=KV.k).execution_options(synchronize_session=False))
+    row = s.get(KV, _key(batch), populate_existing=True)
+    return dict(row.v) if row is not None and isinstance(row.v, dict) else None
+
+
 def _save(s: Session, prog: dict[str, Any]) -> None:
     row = s.get(KV, _key(prog["batch"]))
     if row is None:
@@ -74,6 +85,10 @@ def active(s: Session) -> dict[str, Any] | None:
     if prog.get("status") in ("queued", "running") and prog.get("job"):
         j = s.get(Job, prog["job"])
         if j is None or j.status in ("done", "failed"):
+            # the job may have finished between the two reads: what it wrote last counts
+            prog = _now(s, batch) or prog
+            if prog.get("status") not in ("queued", "running"):
+                return prog
             prog["status"] = "interrupted"
             prog["error"] = (j.error or "")[:500] if j is not None else "the import job is gone"
             prog["current"] = None
@@ -145,7 +160,7 @@ def run_batch(s: Session, batch: str, only: list[str] | None = None, repair: boo
 
     from ..inference.cache import CANCELLED as CANCEL_CHECK
 
-    prog = progress(s, batch)
+    prog = _now(s, batch)
     if prog is None:
         return {"batch": batch, "missing": True}
     # a cancel pressed while the batch was still queued (either flag) must hold; resume() clears them
@@ -187,7 +202,7 @@ def _run_batch(s: Session, batch: str, prog: dict[str, Any], only: list[str] | N
         if _cancel_requested(s, batch):
             cancelled = True
             break
-        prog = progress(s, batch) or prog
+        prog = _now(s, batch) or prog
         prog["current"] = name
         _save(s, prog)
         s.commit()
@@ -216,11 +231,12 @@ def _run_batch(s: Session, batch: str, prog: dict[str, Any], only: list[str] | N
         except Exception as e:  # noqa: BLE001 - one bad file must not stop the batch
             s.rollback()
             out.update(ok=False, report=f"{type(e).__name__}: {e}", repairable=[])
-        prog = progress(s, batch) or prog  # re-read after a rollback
+        prog = _now(s, batch) or prog  # re-read after a rollback
         prog["results"][name] = out
         prog["done"] = prog.get("done", 0) + 1
         _save(s, prog)
         s.commit()
+    prog = _now(s, batch) or prog
     remaining = [f["name"] for f in prog["files"] if f["name"] not in prog["results"]]
     prog.update(status="cancelled" if cancelled and remaining else "done", current=None, cancel=False,
                 remaining=len(remaining), finished_at=utcnow().isoformat())
@@ -242,13 +258,15 @@ def _offer(s: Session, res: Any) -> dict[str, Any]:
 def cancel(s: Session, batch: str) -> dict[str, Any]:
     """Stop a running or queued batch after the file in hand (its model calls stop at once). The
     files not reached stay staged; `resume` picks them up, `dismiss` throws them away."""
-    prog = progress(s, batch)
-    if prog is None:
+    if progress(s, batch) is None:
         raise KeyError(batch)
     CANCELLED.add(batch)
+    prog = _now(s, batch) or {}
     if prog.get("status") in ("queued", "running"):
         prog["cancel"] = True
         _save(s, prog)
+    else:  # it ended before the wish arrived
+        CANCELLED.discard(batch)
     return prog
 
 

@@ -133,6 +133,7 @@ export interface Excerpt extends Omit<Evidence, "snippet"> {
 export type DocumentStatus = "pending" | "ready" | "needs_ocr" | "unsupported" | "encrypted" | "damaged" | "missing" | "error" | "not_synced";
 export interface DocumentView {
   link_key: string; role: DocumentRole; doc: string; name: string; mime: string | null; sha256: string; status: DocumentStatus;
+  original: boolean;  // whether the file itself is still on this computer
   detail: { reason?: string; passages?: number; pages?: number; unread_pages?: number[]; lines?: number; rows?: number; columns?: number; left_out?: boolean }; extraction_id: number | null; created_at: string;
   isolation?: "unverified";  // added by hand: nobody can say what the chat it comes from knew
 }

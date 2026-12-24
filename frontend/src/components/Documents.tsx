@@ -90,8 +90,8 @@ export function Documents({ workId, initial, onChanged }: { workId: number; init
           {docs.map((d) => (
             <li key={d.link_key}>
               <span className="badge">{t(`docs.role.${d.role}`)}</span>
-              <span className="grow"><b>{d.name}</b> <span className="muted small">{statusText(d, t)}{d.isolation === "unverified" ? ` · ${t("docs.by_hand")}` : ""}</span></span>
-              {!["missing", "not_synced"].includes(d.status) && <button type="button" className="link small" onClick={() => open(d)}>{t("source.original")}</button>}
+              <span className="grow"><b>{d.name}</b> <span className="muted small">{statusText(d, t)}{d.status === "ready" && !d.original ? ` · ${t("docs.original_gone")}` : ""}{d.isolation === "unverified" ? ` · ${t("docs.by_hand")}` : ""}</span></span>
+              {d.original && <button type="button" className="link small" onClick={() => open(d)}>{t("source.original")}</button>}
               {d.extraction_id === null && <button type="button" className="link danger small" onClick={() => remove(d)}>{t("docs.remove")}</button>}
             </li>
           ))}

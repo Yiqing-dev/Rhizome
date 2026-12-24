@@ -90,7 +90,7 @@ export default function ImportOverlay() {
   const results = p ? Object.values(p.results) : [];
   const ok = results.filter((r) => r.ok).length;
   const repairable = results.filter((r) => !r.ok && r.repairable?.length).length;
-  const title = st.uploading ? t("import.uploading") : p?.status === "cancelled" ? t("import.cancelled_title") : finished ? t("import.finished")
+  const title = st.uploading ? t("import.uploading") : p?.status === "cancelled" ? t("import.cancelled_title") : p?.status === "interrupted" ? t("import.interrupted_title") : finished ? t("import.finished")
     : cancelling ? t("import.cancelling") : p?.status === "queued" ? t("import.queued") : t("import.running");
   const line = st.uploading
     ? t("import.uploaded", { mb: (st.uploading.loaded / 1048576).toFixed(1), total: (st.uploading.total / 1048576).toFixed(1) })

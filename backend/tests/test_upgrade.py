@@ -7,11 +7,12 @@ import sqlite3
 from sqlalchemy import select, text
 
 from rhizome import jobs, rawstore
-from rhizome.db.models import Edge, Entity, Extraction, ReviewCard, ReviewLog
+from rhizome.db.models import Edge, Entity, Extraction, Job, ReadingRun, ReviewCard, ReviewLog
 from rhizome.db.session import dispose_all, get_engine, init_db, list_backups, session_scope
 from rhizome.pipeline import decisions
 from rhizome.pipeline.graph import Graph
 from rhizome.pipeline.rebuild import rebuild
+from rhizome.services.documents import documents_of
 from rhizome.services.search import Filters, search
 
 REPORT = "# Review\n\nThe atlas was sampled by a wombatronic device.\n"
@@ -47,7 +48,7 @@ def state(s):
     }
 
 
-def test_an_old_library_keeps_everything_and_becomes_searchable(settings, library):
+def test_an_old_library_keeps_everything_and_becomes_searchable(settings, library, monkeypatch):
     from test_claim_statements import shared
 
     from rhizome.services.cards import grade
@@ -56,6 +57,10 @@ def test_an_old_library_keeps_everything_and_becomes_searchable(settings, librar
         a, b, _c = shared(s)
         atlas = s.get(Extraction, library["deep-grn-atlas.yaml"].extraction_id)
         atlas.meta = {**atlas.meta, "report_sha": rawstore.put(s, REPORT.encode(), "report", "atlas.report.md")}  # as the reader stored it
+        other = s.get(Extraction, library["light-spatial-domains.yaml"].extraction_id)
+        gone = rawstore.put(s, b"# Review\n\nNot on this disk any more.\n", "report", "domains.report.md")
+        other.meta = {**other.meta, "report_sha": gone}
+        rawstore.path_for(gone, "report").unlink()
         decisions.record(Graph(s), "merge", {"from": b.work_key, "into": a.work_key})
         decisions.record(Graph(s), "reject_entity", {"key": "method:archr"})
         grade(s, s.execute(select(ReviewCard.id).where(~ReviewCard.suspended).order_by(ReviewCard.id)).scalars().first(), 3)
@@ -70,8 +75,15 @@ def test_an_old_library_keeps_everything_and_becomes_searchable(settings, librar
     with session_scope() as s:
         got = state(s)
         assert {k: got[k] for k in ("entities", "edges", "cards", "reviews")} == {k: before[k] for k in ("entities", "edges", "cards", "reviews")}
+    def nothing_is_sent(*_a, **_kw):
+        raise AssertionError("an upgrade reads nothing and asks nobody")
+
+    monkeypatch.setattr("socket.socket.connect", nothing_is_sent)
     jobs.Worker().startup()
     jobs.run_all()
+    with session_scope() as s:
+        assert not s.execute(select(ReadingRun)).first() and {j.kind for j in s.execute(select(Job)).scalars()} <= {"index_documents", "rebuild", "infer_new"}
+        assert [(d["name"], d["status"]) for d in documents_of(s, other.work_key)] == [("domains.report.md", "missing")]  # said, not left out
     with session_scope() as s:
         for _ in range(2):
             assert state(s) == before

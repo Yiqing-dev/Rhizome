@@ -1,0 +1,17 @@
+rxf_version: 2
+paper:
+  title: "A buffer swap removes a batch effect (made up)"
+  year: 2026
+claims:
+  - id: c1
+    text: "The batch effect disappears after the buffer swap."
+    evidence_type: causal
+    evidence: "Fig. 1"
+    boundary: "Holds at 4 degrees only."
+assets:
+  datasets:
+    - id: d1
+      name: "Batch lot list"
+      role: produces
+      evidence: "Table S4"
+      unique_properties: ["lot numbers of each batch"]

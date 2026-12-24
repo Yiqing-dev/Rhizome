@@ -1,7 +1,7 @@
 # Rhizome
 
 **A personal literature asset graph.** Rhizome splits papers you have read and discussed into reusable
-assets — datasets, methods, ideas, claims — links them with typed edges, and brings them back when they
+assets — datasets, methods, ideas, claims, unfiled observations — links them with typed edges, and brings them back when they
 are useful again. Single-user desktop software, Windows first, bilingual UI (English / 中文).
 
 > 中文设计文档：[docs/design.zh.md](docs/design.zh.md) · 实现对照与进度：[docs/implementation.zh.md](docs/implementation.zh.md)
@@ -16,8 +16,8 @@ works with built-in lightweight fallbacks before any model is downloaded.
 ```
 L0 raw      RXF exports + PDFs, content-addressed (sha256), append-only
 L1 extract  versioned rows (model, prompt version, schema version)        ← recompute starts here
-L2 entities Work · Dataset · Method · Idea · Claim · Topic · Organism · Modality
-L3 graph    14 typed edges + per-asset vectors
+L2 entities Work · Dataset · Method · Idea · Claim · Observation · Topic · Concept · Organism · Modality
+L3 graph    26 typed edges + vectors of assets, evidence and document passages
 human_decision  merges / rejections / confirmations — applied last on every rebuild, never lost
 ```
 
@@ -36,14 +36,18 @@ cloud folder (Settings → Backups, or `rhz settings set backup_dir "D:\\Backups
   model in both directions: they merge only when it is sure both ways, and a contradiction or a close
   call goes to the review queue with each side's papers, evidence and stated limits. Answering "they
   contradict" there counts for every paper that states either claim, later ones included.
-- **Find**: hybrid search (vectors + FTS5) at asset level; every hit carries its source paper and the
-  evidence location. Topic pages split a topic subtree into data / methods / ideas / claims / papers, and tell the papers
+- **Find**: hybrid search (vectors + FTS5) over assets, the evidence behind them (limits, evidence sentences,
+  open questions, review cards) and the text of reports, PDFs and supplements; every hit carries its source
+  paper, the matching passage and where it stands. Topic pages split a topic subtree into data / methods / ideas / claims / papers, and tell the papers
   *about* a topic from those it only *applies* to. They also show papers per year, which methods and data
   occur in the same papers, and where papers disagree. A claim shows the papers for and against it side by side.
 - **Recall**: paste a plan and every question in it is looked up on its own. Each result says why it is there,
   and a claim comes with whatever your library holds against it. Ranked by `relevance × forgetting` — in Claude
   (`rhz_recall`), on an HPC login node (`rhz recall --from-file analysis.py` against a read-only snapshot), and
   automatically on ingest.
+- **Connect**: assets from different topics that share a line of thought, a question or a principle can be grouped
+  into concepts; relations between papers (one solves, validates, limits or contradicts the other) are proposed
+  with their evidence. Both are questions until you confirm them, and both can be undone.
 - **Internalise**: weekly synthesis of close-but-unlinked asset pairs across communities, a contested
   claims list, and FSRS spaced repetition with daily caps.
 
@@ -108,6 +112,8 @@ rhz rebuild                                # recompute L2/L3 from L1 after a mod
 rhz vocab -o rhizome-vocab.yaml            # topic vocabulary for the chat Project knowledge
 rhz rxf instructions --lang zh_CN          # export instructions for the Claude / ChatGPT Project
 rhz bench questions.yaml                   # retrieval benchmark against pre-registered thresholds
+rhz bench-extraction DIR --out DIR         # what a way of reading kept of a paper, and where the rest was lost
+rhz reindex                                # index the text of a library made before 0.1.23
 ```
 
 Data lives in `%APPDATA%\Rhizome` (Windows), `~/Library/Application Support/Rhizome` (macOS) or
@@ -155,6 +161,79 @@ tree, *Organise the tree with Claude* (`rhz organise-tree`): merges, broader / n
 parent topics over existing ones, and candidates to confirm or hide, at most 25 suggestions a run. The server talks to the running app over REST and falls back to in-process calls.
 Add "call `rhz_recall` before discussing an analysis plan" to your Project instructions.
 
+### Reading a paper twice
+
+Settings → Claude API → *Reading mode*, or `--mode`, picks how a new paper is read:
+
+| Mode | What happens | Requests per paper |
+| --- | --- | --- |
+| `legacy` (default) | the deep review of earlier versions, then the RXF export | about 3 |
+| `deep` | a review that keeps observations with no topic yet and asks what each point is good for | about 3 |
+| `open` | a reading that knows neither your library nor any categories and marks what is worth coming back to; the notes are kept and searchable, with a light export | about 3 |
+| `dual` | `open` and `deep` without knowledge of each other, then every point is checked against the paper and exported | about 5 |
+
+A second reading costs roughly one more full read of the PDF; part of the input comes from the prompt cache. The
+panel shows files, mode and requests before anything is sent, and the tokens used afterwards. Whether `dual` finds
+more that is useful has not been measured on real papers, so it is not the default:
+[docs/knowledge-benchmark.zh.md](docs/knowledge-benchmark.zh.md) describes how to measure it.
+
+Without an API key, do the same in a chat: Settings → *Reading prompts for a chat* has the text of the independent
+reading. Paste it into a **new** chat outside your Project, so that it sees neither the first reading nor your library,
+and save the answer as `paper.open.md` beside `paper.yaml`, or add it on the paper's page.
+
+Later, `rhz rediscover "question"` finds the passages that may answer a new question, on this computer only;
+`rhz reread` sends just the passages you picked.
+
+### Files that belong to a paper
+
+Put them beside the export with the same name and they are stored with the paper and become searchable:
+
+| File | Is |
+| --- | --- |
+| `lin.yaml` | the RXF export |
+| `lin.pdf` | the paper |
+| `lin.md` | the review report |
+| `lin.open.md` | the independent reading |
+| `lin.si1.pdf`, `lin.tableS2.csv` | supplements (PDF, Markdown, TXT, CSV, TSV) |
+
+A paper that is already there takes files on its page, or with `rhz attach`. Text is taken out on this computer.
+Scanned pages have no text; Rhizome says so and never sends them anywhere. `.xlsx` and `.docx` are kept but not read.
+
+### Upgrading from 0.1.22 or earlier
+
+- The first start backs up the database, then upgrades it. Papers, decisions, review history and settings stay.
+  No paper is read again and nothing is sent.
+- The app then indexes the text of what you already have, in the background; Settings shows progress. Without the app,
+  run `rhz reindex`. Until it is through, search finds assets as before but not the passages behind them.
+- Reports and PDFs that are no longer on disk are listed as *missing* on the paper's page.
+- **Going back**: close the app, install the earlier version and restore the backup made before the upgrade
+  (`rhz backups`, then `rhz restore FILE`, with the earlier version). An earlier version refuses to open an upgraded library and leaves it
+  untouched. What you added after the upgrade is not in that backup; import those exports again.
+
+### What leaves this computer
+
+| Action | Sent | To |
+| --- | --- | --- |
+| Import, search, recall, indexing, finding concepts and relations, `rediscover` | nothing (metadata lookups send DOIs and accessions) | OpenAlex, NCBI, GitHub |
+| Reading a new paper | the PDF, the supplements you added, your vocabulary | Anthropic |
+| `reread` | the passages you ticked and your question | Anthropic |
+| Ask Claude about a review item, a relation or a concept's name | the texts of the items and their evidence | Anthropic |
+
+Having a key set up does not permit any reading: each one is started by you. `rhz settings set offline true` turns
+off every outgoing connection; search, indexing and everything local keep working. Logs hold no keys, no paper text and
+no model requests. A snapshot for a cluster holds excerpts of assets but not the text of your files.
+
+### When something goes wrong
+
+| Message | What to do |
+| --- | --- |
+| The library's vectors were made with another model | *Rebuild now* in Settings, or `rhz rebuild` |
+| *file is gone* | add the file again on the paper's page, or put your copy of the raw folder back |
+| *scanned pages without text* | run OCR yourself and add the result as `.txt` or `.md` |
+| A reading stopped halfway | *Go on* on the panel, or `rhz read --resume N`: finished parts are not paid for again |
+| *Outcome unknown* | the connection broke after sending; the request may have been billed. Rhizome does not repeat it by itself |
+| The export did not validate | the reading is kept; *Go on* asks for the export again |
+
 ### Remote machines (HPC)
 
 Remote clusters usually cannot reach your computer, so they read a snapshot:
@@ -195,7 +274,7 @@ pip wheel ./backend -w wheels && pip install --no-index --find-links wheels rhiz
 | `frontend/` | React + react-i18next UI (the figures and graphs are plain HTML and SVG) |
 | `desktop/` | Tauri v2 shell + PyInstaller sidecar spec → Windows NSIS installer |
 | `rxf-spec/` | RXF JSON Schema, examples (synthetic), export instructions (zh / en) |
-| `docs/` | Design document and implementation notes |
+| `docs/` | Design document, implementation notes, knowledge benchmark |
 | `scripts/` | CI gates: i18n key alignment, SPDX headers, dependency licenses |
 
 ## Development

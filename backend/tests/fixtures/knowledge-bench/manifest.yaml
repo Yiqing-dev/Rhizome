@@ -1,0 +1,13 @@
+# Made up from end to end: the papers do not exist and no model wrote these outputs. The folder shows
+# the layout and has the arithmetic, the steps and the checks tested; it says nothing about any prompt.
+version: 1
+synthetic: true
+seed: 7
+papers:
+  - {id: p01, title: "Two readouts along a toy trajectory", part: development, closeness: familiar, materials: [materials/p01.md]}
+  - {id: p02, title: "Uneven settling in shallow trays", part: held_out, closeness: related, materials: [materials/p02.md]}
+  - {id: p03, title: "A buffer swap removes a batch effect", part: held_out, closeness: other_field, materials: [materials/p03.md]}
+gate:
+  - {group: E, metric: extraction_recall, min: 1.0}
+  - {group: E, metric: context_preservation, min: 1.0}
+  - {group: E, metric: boundary_recall_at_5, min: 1.0}

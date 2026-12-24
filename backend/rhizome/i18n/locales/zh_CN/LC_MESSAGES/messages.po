@@ -22,6 +22,21 @@ msgstr "已查看 {scanned} 个来源：{queued} 个问题进入审核队列，�
 msgid "cli.index_partial"
 msgstr "索引尚未完成，结果可能不全：应用会在后台补完，也可以运行 rhz reindex。"
 
+msgid "cli.kbench_bad"
+msgstr "无法评分：{problem}"
+
+msgid "cli.kbench_done"
+msgstr "已写入 {path}"
+
+msgid "cli.kbench_out"
+msgstr "请指定结果写到哪里。"
+
+msgid "cli.kbench_paper"
+msgstr "请指定这次阅读对应 manifest.yaml 里的哪篇论文。"
+
+msgid "cli.kbench_sheet"
+msgstr "待判定的条目 {to_judge} 条、抽查 {spot_checks} 处，已写入 {path}。先不看 blind-key.json，填好 judgements.todo.jsonl；再把两个文件放回评估目录，分别命名为 judgements.jsonl 和 blind-key.json。"
+
 msgid "cli.logic_jump"
 msgstr "逻辑跳跃"
 
@@ -144,6 +159,132 @@ msgstr "文件太大。"
 
 msgid "doc.unreadable"
 msgstr "文件损坏或无法读取。"
+
+msgid "kbench.all_papers"
+msgstr "各组在自己读过的论文上"
+
+msgid "kbench.by_kind"
+msgstr "检索题"
+
+msgid "kbench.cost.calls"
+msgstr "请求次数"
+
+msgid "kbench.cost.input"
+msgstr "输入 token"
+
+msgid "kbench.cost.money"
+msgstr "费用"
+
+msgid "kbench.cost.output"
+msgstr "输出 token"
+
+msgid "kbench.cost.per_useful_item"
+msgstr "每条有用条目的费用"
+
+msgid "kbench.cost.review_minutes"
+msgstr "核验分钟数"
+
+msgid "kbench.cost.useful_per_1k_output"
+msgstr "每千输出 token 的有用条目"
+
+msgid "kbench.gate"
+msgstr "门槛"
+
+msgid "kbench.kind.constructed"
+msgstr "按条目原文构造的题，前五条检出的目标比例"
+
+msgid "kbench.kind.held_out"
+msgstr "留出题，前五条检出的目标比例"
+
+msgid "kbench.losses"
+msgstr "条目丢在哪一步"
+
+msgid "kbench.metric.boundary_recall_at_5"
+msgstr "前五条能看到正确限制和出处"
+
+msgid "kbench.metric.context_preservation"
+msgstr "保留了必要条件"
+
+msgid "kbench.metric.cross_domain_transfer"
+msgstr "可用于别处并说明条件"
+
+msgid "kbench.metric.evidence_accuracy"
+msgstr "出处正确且原文支持"
+
+msgid "kbench.metric.export_retention"
+msgstr "值得留的条目仍在导出中"
+
+msgid "kbench.metric.extraction_recall"
+msgstr "找回的标注条目（有依据）"
+
+msgid "kbench.metric.hit_at_5"
+msgstr "前五条至少命中一个目标的题"
+
+msgid "kbench.metric.novel_discovery"
+msgstr "读者此前不知道、且在预设类别之外"
+
+msgid "kbench.metric.recall_at_5"
+msgstr "前五条检出的目标比例"
+
+msgid "kbench.metric.useful_precision"
+msgstr "有用且有依据，占已判定"
+
+msgid "kbench.missed"
+msgstr "未达到"
+
+msgid "kbench.models"
+msgstr "检索在单独的临时资料库中进行，使用 {embedder} 和 {reranker}。"
+
+msgid "kbench.no_losses"
+msgstr "没有丢失。"
+
+msgid "kbench.not_paired"
+msgstr "{paper} 不参加对比：缺少 {groups} 组的输出。"
+
+msgid "kbench.null_note"
+msgstr "–：没有可用的分母，原因见 metrics.json。括号内为分子 / 分母。"
+
+msgid "kbench.only_here"
+msgstr "只有本组找到的有用条目"
+
+msgid "kbench.paired"
+msgstr "在相同的 {n} 篇论文上对比"
+
+msgid "kbench.passed"
+msgstr "达到"
+
+msgid "kbench.real"
+msgstr "只能衡量已经标注和判定的内容。没有人标注的知识不在其中，所以这不是论文全部知识的真实召回率。"
+
+msgid "kbench.size"
+msgstr "论文 {papers} 篇，事先标注 {gold} 条，已判定输出 {judged} 条。"
+
+msgid "kbench.spot"
+msgstr "抽查：{drawn} 处中已看 {judged} 处，其中 {missed_something} 处有各组都漏掉的内容。"
+
+msgid "kbench.step.comparison"
+msgstr "合并核对"
+
+msgid "kbench.step.export"
+msgstr "导出"
+
+msgid "kbench.step.index"
+msgstr "已保存但检索不到"
+
+msgid "kbench.step.reading"
+msgstr "阅读"
+
+msgid "kbench.step.search"
+msgstr "检索排序"
+
+msgid "kbench.synthetic"
+msgstr "**虚构论文，脚本写好的输出。** 只说明计算和各个步骤正确，不说明任何提示词或模型更好。"
+
+msgid "kbench.title"
+msgstr "阅读保留了什么，其余丢在哪一步"
+
+msgid "kbench.unjudged"
+msgstr "尚未判定的条目"
 
 msgid "plan.bad_limit"
 msgstr "上限设置无效。"

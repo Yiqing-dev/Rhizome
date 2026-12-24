@@ -191,6 +191,8 @@ def test_the_original_is_served_and_can_be_taken_off(api, library, session):
     assert api.get(f"/entity/{library['light-scenic-benchmark.yaml'].work_id}/documents/{d['link_key']}/file").status_code == 404
     rawstore.path_for(d["sha256"], "text").unlink()
     assert api.get(f"/entity/{wid}/documents/{d['link_key']}/file").json()["detail"]["code"] == "file_missing"
+    seen = api.get(f"/entity/{wid}/documents").json()["documents"][0]
+    assert d["original"] is True and seen["original"] is False  # whatever the index still has of it
     assert api.delete(f"/entity/{wid}/documents/{d['link_key']}").json() == {"documents": []}
     assert api.delete(f"/entity/{wid}/documents/{d['link_key']}").status_code == 404
 
@@ -211,3 +213,13 @@ def test_the_readers_report_stays_with_its_own_export(library, session):
     first.is_current = False
     session.flush()
     assert not passages(session, "quollish")
+
+
+def test_the_one_passage_with_a_rare_word_is_not_lost_among_many_alike(library, session):
+    """Hundreds of passages sound like the question and one answers it: it is the best by its words alone, so
+    it is read by the reranker whatever its place in the fused order."""
+    alike = [f"## Part {k}\n\nThe check of batch {k} is in the log. {FILLER[:300 + 7 * (k % 50)]}" for k in range(1, 401)]
+    alike[230] = f"## Part 231\n\n{FILLER[:1200]} The gabragaqua check was never run."
+    report(session, library["deep-grn-atlas.yaml"].work_id, "# Notes\n\n" + "\n\n".join(alike) + "\n")
+    top = passages(session, "was the gabragaqua check run")[0]
+    assert top["locator"]["heading"][-1] == "Part 231" and "gabragaqua" in top["snippet"]

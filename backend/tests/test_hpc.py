@@ -56,8 +56,14 @@ def test_snapshot_leaves_no_side_files(snapshot):
 
 def test_write_commands_refuse_a_snapshot(snapshot, tmp_path, monkeypatch):
     home = tmp_path / "_home"
+    notes = tmp_path / "notes.md"
+    notes.write_text("# Notes\n", "utf-8")
+    plan = tmp_path / "plan.json"
+    plan.write_text("{}", "utf-8")
     for args in (["ingest", str(EXAMPLES / "light-scenic-benchmark.yaml")], ["rebuild"], ["nightly"],
-                 ["backup"], ["sync", "hpc"], ["settings", "set", "language", "zh_CN"], ["watch"]):
+                 ["backup"], ["sync", "hpc"], ["settings", "set", "language", "zh_CN"], ["watch"],
+                 ["attach", "work:doi:10.5555/rhz.example.0003", str(notes)], ["reindex"], ["discover"], ["read", str(notes)],
+                 ["reread", str(plan), "--passage", "1", "--yes"], ["undo", "1"], ["retract", "1"], ["decide", "1", "skip"]):
         r = runner.invoke(app, ["--snapshot", str(snapshot), *args])
         assert r.exit_code == 2, (args, r.output)
     assert not list(home.rglob("*.db")), "no library was created on the remote machine"

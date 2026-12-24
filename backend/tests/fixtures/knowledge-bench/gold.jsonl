@@ -1,0 +1,6 @@
+{"record": "gold", "paper_id": "p01", "item_id": "g1", "text": "The order of the two readouts is only an inferred one.", "locator": "Fig. 3B", "required_context": ["pseudotime", "no time-resolved sampling"]}
+{"record": "gold", "paper_id": "p01", "item_id": "g2", "text": "Every position has an independent reference readout.", "locator": "Methods, Sampling"}
+{"record": "gold", "paper_id": "p02", "item_id": "g1", "text": "Grains settle faster at the northern edge of tilted trays.", "locator": "Fig. 2, inset", "required_context": ["tilted"]}
+{"record": "gold", "paper_id": "p02", "item_id": "g2", "text": "The error at the border is one-sided.", "locator": "Table 1"}
+{"record": "gold", "paper_id": "p03", "item_id": "g1", "text": "The buffer swap removes the batch effect in the cold.", "locator": "Fig. 1", "required_context": ["4 degrees"]}
+{"record": "gold", "paper_id": "p03", "item_id": "g2", "text": "Lot numbers are listed per batch.", "locator": "Table S4"}

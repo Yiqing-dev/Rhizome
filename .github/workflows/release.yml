@@ -118,6 +118,9 @@ jobs:
           & $rhz ingest (Join-Path $ex "rxf_version 1.yaml"); if (-not $LASTEXITCODE) { Write-Error "drift was repaired silently"; exit 1 }
           & $rhz ingest --repair (Join-Path $ex "rxf_version 1.yaml"); if ($LASTEXITCODE) { exit 1 }
           & $rhz bench backend\tests\fixtures\bench-synthetic.yaml; if ($LASTEXITCODE) { exit 1 }
+          # what a reading kept: both exports, the attached files and a library of its own, from the frozen program
+          & $rhz bench-extraction backend\tests\fixtures\knowledge-bench --out (Join-Path $env:RUNNER_TEMP "评估 结果") --offline; if ($LASTEXITCODE) { exit 1 }
+          & $rhz rxf instructions --version 2 | Out-Null; if ($LASTEXITCODE) { exit 1 }
           & $rhz rebuild; if ($LASTEXITCODE) { exit 1 }   # with the pre-rebuild backup into the CJK dir
           if (-not (Get-ChildItem (Join-Path $env:RHIZOME_DATA_DIR "backups") -Filter *.db)) { Write-Error "no backup written"; exit 1 }
           # read-only snapshot as used on remote machines (file:///C:/... URI with percent-encoded CJK)

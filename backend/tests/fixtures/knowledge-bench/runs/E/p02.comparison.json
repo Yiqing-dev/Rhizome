@@ -1,0 +1,50 @@
+{
+ "version": 1,
+ "groups": [
+  {
+   "group_id": "g001",
+   "inputs": [
+    "open:002",
+    "deep:001"
+   ],
+   "verdict": "merged",
+   "statement": "Grains settle faster along the northern edge of trays tilted by two degrees.",
+   "source_refs": [
+    {
+     "doc": "main",
+     "locator": "Fig. 2, inset",
+     "quote": null
+    }
+   ],
+   "basis": "",
+   "outputs": [
+    {
+     "path": "observations",
+     "id": "o1"
+    }
+   ]
+  },
+  {
+   "group_id": "g002",
+   "inputs": [
+    "open:001"
+   ],
+   "verdict": "kept",
+   "statement": "The error at the border lies entirely on the sparse side.",
+   "source_refs": [
+    {
+     "doc": "main",
+     "locator": "Table 1",
+     "quote": null
+    }
+   ],
+   "basis": "",
+   "outputs": [
+    {
+     "path": "observations",
+     "id": "o2"
+    }
+   ]
+  }
+ ]
+}

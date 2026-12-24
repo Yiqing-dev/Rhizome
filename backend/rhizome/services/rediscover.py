@@ -77,7 +77,8 @@ def plan(s: Session, query: str = "", *, topic: str | None = None, within: bool 
     def look(scope: str, n: int) -> list[dict[str, Any]]:
         return search(s, asked, Filters(types=f.types, works=f.works, topic=f.topic, scope=scope), limit=n)
 
-    known = [h for h in look("assets", KNOWN_SHOWN) if h.get("type") != "work" or h.get("matched_evidence")]
+    least = get_settings().thresholds.recall_min  # in a small library the nearest entries can be about anything
+    known = [h for h in look("assets", KNOWN_SHOWN) if h.get("matched_evidence") or (h.get("type") != "work" and (h.get("relevance") or 0) >= least)]
     clues = [_clue(h) for h in look("reports", REPORTS) if h.get("kind") == "passage"]
     hits = [h for h in look("source", limit) if h.get("kind") == "passage"]
     why = {h["chunk_key"]: {"by": "words" if h["terms"] else "meaning", "terms": h["terms"], "relevance": h.get("relevance")} for h in hits}

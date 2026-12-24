@@ -38,6 +38,7 @@ class Found:
     work_id: int
     link_status: str | None = None  # of the paper's link to the entity
     fused: float = 0.0
+    rank: int = MAX_LOOKED_AT  # its best place, among words or among vectors
     by_word: bool = False
 
 
@@ -155,6 +156,7 @@ def find(s: Session, q: str, qvec: np.ndarray, kinds: Iterable[str], f: "Filters
     def take(rank: int, x: Found) -> None:
         seen[x.id] = x
         x.fused += 1.0 / (RRF_K + rank + 1)
+        x.rank = min(x.rank, rank)
 
     rank = 0
     for offset in range(0, MAX_LOOKED_AT, WINDOW):

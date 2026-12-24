@@ -482,8 +482,11 @@ def documents_of(s: Session, work_key: str) -> list[dict[str, Any]]:
     rows = s.execute(select(DocumentLink).where(DocumentLink.work_key == work_key, DocumentLink.active)
                      .order_by(DocumentLink.id)).scalars().all()
     order = {r: i for i, r in enumerate(ROLES)}
+    kinds = dict(s.execute(select(RawObject.sha256, RawObject.kind).where(RawObject.sha256.in_([d.raw_sha for d in rows]))).all())
     return [{"link_key": d.link_key, "role": d.role, "doc": d.doc, "name": d.name, "mime": d.mime, "sha256": d.raw_sha,
-             "status": d.status, "detail": d.detail or {}, "extraction_id": d.extraction_id, "run_id": d.run_id,
+             "status": d.status, "detail": d.detail or {},
+             # its text may still be searchable when the file itself was moved or deleted since
+             "original": rawstore.path_for(d.raw_sha, kinds.get(d.raw_sha, "bin")).is_file(), "extraction_id": d.extraction_id, "run_id": d.run_id,
              # written outside the app: nobody checked what else that conversation had seen
              **({"isolation": "unverified"} if d.role in ("report", "open_notes") and d.run_id is None else {}),
              "created_at": d.created_at.isoformat() if d.created_at else None}
