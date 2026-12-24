@@ -1538,12 +1538,26 @@ if __name__ == "__main__":  # pragma: no cover
     app()
 
 
+def _readable_output() -> None:
+    """Redirected output (files, pipes) is UTF-8 so Chinese text stays readable; a real console keeps its own
+    encoding (and PYTHONIOENCODING is obeyed), and nothing ever crashes on a character the code page cannot
+    show: on Windows, Python writes redirected text in the code page and stops at the first such character."""
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and hasattr(stream, "reconfigure"):
+            keep = stream.isatty() or os.environ.get("PYTHONIOENCODING")
+            try:
+                stream.reconfigure(errors="backslashreplace", **({} if keep else {"encoding": "utf-8"}))
+            except (ValueError, OSError):
+                pass
+
+
 def run() -> None:
     """Console entry point (`rhz`, rhz.exe): known user-facing failures print their message, not a
     traceback."""
     from .config import LibraryNotFound
     from .db.session import SchemaTooNew
 
+    _readable_output()
     try:
         app(prog_name="rhz")
     except SchemaTooNew as e:

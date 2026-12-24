@@ -328,12 +328,14 @@
 
 | 项 | 由哪里验证 |
 | --- | --- |
-| Windows 上的测试和固定版本依赖 | `.github/workflows/ci.yml` 的 `windows-latest` 任务，推送后运行 |
+| Windows 上的测试和固定版本依赖 | 推送 `e9ab4eb` 后由 `.github/workflows/ci.yml` 运行：779 通过，3 跳过；随后的 `rhz bench-extraction` 步骤失败，见下 |
 | Windows 打包程序与安装程序 | `.github/workflows/release.yml`，推送新版本号后运行，通过才会发布 |
 | macOS | 没有对应的 CI 任务 |
 | PostgreSQL | 没有对应的 CI 任务，也没有本地实例；代码里保留了分支，未执行 |
 | 真实 Anthropic API | 只用本机的模拟接口测过请求格式、拒答、中断和计数 |
 | bge-m3 模型下的关系门槛与检索质量 | 需要下载 1 GB 以上的模型并用真实论文衡量 |
+
+**推送后在 Windows 上发现的问题**：用 pip 安装的 `rhz` 把输出转到文件或管道时使用系统编码，遇到编码里没有的字符（如英文 Windows 上的“≥”和中文）会报错退出。结果文件在报错前已经写好。安装包里的程序原来就有处理，不受影响。现在两种安装方式用同一套处理（`cli._readable_output`）：转出的内容是 UTF-8；设置了 `PYTHONIOENCODING` 时照它的编码写，写不出的字符用转义表示。测试：`test_cli_mcp::test_output_that_the_code_page_cannot_show`。这个修复在 0.1.23 安装包之后提交。
 
 ### 与基线比较
 

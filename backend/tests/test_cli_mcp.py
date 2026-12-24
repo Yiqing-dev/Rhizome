@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 import json
+import os
+import subprocess
+import sys
 
 from typer.testing import CliRunner
 
@@ -46,6 +49,28 @@ def test_cli_invalid_and_zh(settings):
     assert r.exit_code == 1 and "校验失败" in r.output
     r = _rhz(settings, "rxf", "validate", str(EXAMPLES / "light-scenic-benchmark.yaml"))
     assert r.exit_code == 0
+
+
+def test_output_that_the_code_page_cannot_show(settings, monkeypatch):
+    """Windows: text written to a file or a pipe used the code page, and the first "≥" ended the program."""
+    import io
+
+    from rhizome import cli
+
+    for chosen, expected in ((None, "≥ 拟时序".encode()), ("cp1252", b"\\u2265 \\u62df\\u65f6\\u5e8f")):
+        monkeypatch.delenv("PYTHONIOENCODING", raising=False)
+        if chosen:
+            monkeypatch.setenv("PYTHONIOENCODING", chosen)
+        raw = io.BytesIO()
+        monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(raw, encoding="cp1252"))
+        monkeypatch.setattr(sys, "stderr", io.TextIOWrapper(io.BytesIO(), encoding="cp1252"))
+        cli._readable_output()
+        print("≥ 拟时序", end="", flush=True)
+        assert raw.getvalue() == expected
+    env = {**os.environ, "PYTHONIOENCODING": "cp1252", "RHIZOME_DATA_DIR": str(settings.data_dir), "RHIZOME_OFFLINE": "1"}
+    r = subprocess.run([sys.executable, "-c", "import sys; from rhizome.cli import run; sys.argv = ['rhz', 'rxf', 'instructions', '--lang', 'zh_CN']; run()"],
+                       capture_output=True, env=env, timeout=120)
+    assert r.returncode == 0 and len(r.stdout) > 500, r.stderr[-500:]
 
 
 def test_sync_dry_run(settings):
